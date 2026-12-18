@@ -26,6 +26,7 @@ if str(ROOT / 'scripts') not in sys.path:
     sys.path.insert(0, str(ROOT / 'scripts'))
 
 from kernel_baseline import policy
+from stock_user_payload import OTA_DATA_POLICY, cpio_module, ota_data_policy
 
 PRESERVED_ESP_PATHS = (
     'EFI/BOOT/grub.cfg',
@@ -207,8 +208,10 @@ def resolve_build_inputs(build_output=None, esp_tree=None, image=None, layout=No
         if image is None:
             for cand in (
                 bo / 'disk/surface-pro-x-6.18-hybrid-generic.img',
+                bo / 'disk/surface-pro-x-6.18-googlebook-private.img',
                 bo / 'disk/surface-pro-x-6.18-single-user-private.img',
                 bo / 'surface-pro-x-6.18-hybrid-generic.img',
+                bo / 'surface-pro-x-6.18-googlebook-private.img',
                 bo / 'surface-pro-x-6.18-single-user-private.img',
             ):
                 if cand.is_file():
@@ -383,6 +386,16 @@ def build_ota_package(
         build_output=build_output, esp_tree=esp_tree, image=image, layout=layout,
     )
     esp_inv = collect_esp_inventory(esp_tree)
+    # Check the target itself, including builds supplied via --esp-tree.
+    initrd = esp_tree / 'EFI/SQ2Nat/initramfs.cpio.gz'
+    entries = cpio_module().entries(gzip.decompress(initrd.read_bytes()))
+    bodies = {name: body for name, (_, body) in entries.items()}
+    data_policy = ota_data_policy(bodies)
+    markers = [line for line in bodies.get('etc/spx-ota-info', b'').splitlines()
+               if line.startswith(b'SPX_DATA_POLICY=')]
+    if data_policy != OTA_DATA_POLICY or markers != [f'SPX_DATA_POLICY={data_policy}'.encode()]:
+        raise ValueError('Unsupported or unknown OTA target data policy')
+    del entries, bodies
 
     prev_super, prev_esp = load_previous_baseline(previous_manifest)
     if previous_super_sha256:
@@ -559,7 +572,8 @@ def build_ota_package(
             package_type = 'delta' if esp_mode == 'delta' else 'esp'
 
         manifest = {
-            'schema': 1,
+            'schema': 2,
+            'data_policy': data_policy,
             'package_type': package_type,
             'version': ver,
             'kernel_release': krel,
@@ -588,7 +602,8 @@ def build_ota_package(
 
         manifest_json_bytes = (json.dumps(manifest, indent=2) + '\n').encode('utf-8')
         kv_lines = [
-            'SCHEMA=1',
+            'SCHEMA=2',
+            f'DATA_POLICY={data_policy}',
             f'PACKAGE_TYPE={package_type}',
             f'VERSION={ver}',
             f'KERNEL_RELEASE={krel}',

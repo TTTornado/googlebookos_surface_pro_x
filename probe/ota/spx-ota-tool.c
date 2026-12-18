@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * Zero-dependency OTA & internal-disk helper for Surface Pro X Googlebook OS:
+ *   - check-source <installed-info> <userdata-root>
+ *   - check-data <installed-info> <manifest> <userdata-root>
  *   - capabilities
  *   - sha256 <path-or-minus>
  *   - slice-sha256 <path> <offset> <length>
@@ -14,6 +16,8 @@
  */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <dirent.h>
+#include <linux/fscrypt.h>
 #include <fcntl.h>
 #include <inttypes.h>
 #include <linux/fs.h>
@@ -1223,6 +1227,89 @@ static int hash_fd_region(int fd, uint64_t offset, uint64_t length, uint8_t *buf
     return 0;
 }
 
+#define DATA_POLICY "stock-hsum-ext4-fbe-v2"
+
+/* A missing, truncated or repeated declaration is not evidence of compatibility. */
+static bool policy_matches(const char *path, bool manifest) {
+    FILE *fp = fopen(path, "r");
+    if (!fp) return false;
+    const char *key = manifest ? "DATA_POLICY=" : "SPX_DATA_POLICY=";
+    bool policy = false, schema = !manifest, valid = true;
+    char *line = NULL;
+    size_t cap = 0;
+    ssize_t len;
+    while ((len = getline(&line, &cap, fp)) > 0) {
+        if (strlen(line) != (size_t)len || line[len - 1] != '\n') {
+            valid = false;
+            break;
+        }
+        line[--len] = 0;
+        if (len && line[len - 1] == '\r') line[--len] = 0;
+        if (!strncmp(line, key, strlen(key))) {
+            if (policy || strcmp(line + strlen(key), DATA_POLICY)) valid = false;
+            policy = true;
+        }
+        if (manifest && !strncmp(line, "SCHEMA=", 7)) {
+            if (schema || strcmp(line, "SCHEMA=2")) valid = false;
+            schema = true;
+        }
+    }
+    valid = valid && feof(fp) && !ferror(fp);
+    free(line);
+    fclose(fp);
+    return valid && policy && schema;
+}
+
+/* DE policies are readable before Android unlock. Never infer FBE from an
+ * ext4 feature bit, an ESP label, or the presence of a particular user ID. */
+static bool compatible_users(const char *data_root) {
+    const int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+    int root = open(data_root, flags);
+    if (root < 0) return false;
+    int fd = openat(root, "user_de", flags);
+    close(root);
+    if (fd < 0) return false;
+    DIR *dir = fdopendir(fd);
+    if (!dir) {
+        close(fd);
+        return false;
+    }
+    bool found = false, valid = true;
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (!entry) {
+            if (errno) valid = false;
+            break;
+        }
+        const char *name = entry->d_name;
+        if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+        if (name[strspn(name, "0123456789")]) {
+            valid = false;
+            break;
+        }
+        int user = openat(fd, name, flags);
+        if (user < 0) {
+            valid = false;
+            break;
+        }
+        struct fscrypt_get_policy_ex_arg arg = { .policy_size = sizeof(arg.policy) };
+        int rc = ioctl(user, FS_IOC_GET_ENCRYPTION_POLICY_EX, &arg);
+        close(user);
+        if (rc || arg.policy_size != sizeof(arg.policy.v2) ||
+            arg.policy.version != FSCRYPT_POLICY_V2 ||
+            arg.policy.v2.contents_encryption_mode != FSCRYPT_MODE_AES_256_XTS ||
+            arg.policy.v2.filenames_encryption_mode != FSCRYPT_MODE_AES_256_CTS ||
+            (arg.policy.v2.flags & ~FSCRYPT_POLICY_FLAGS_PAD_MASK)) {
+            valid = false;
+            break;
+        }
+        found = true;
+    }
+    closedir(dir);
+    return valid && found;
+}
+
 static int cmd_capabilities(void) {
     puts("sha256");
     puts("slice-sha256");
@@ -1707,8 +1794,15 @@ static int cmd_assemble_super(int argc, char **argv) {
 
 int main(int argc, char **argv) {
     if (argc < 2) {
-        fprintf(stderr, "usage: spx-ota-tool <capabilities|sha256|slice-sha256|detect|inspect-gpt|inspect-super-used|extract-stream|apply-delta|assemble-super|write-gpt-5part|copy-verify> ...\n");
+        fprintf(stderr, "usage: spx-ota-tool <check-source|check-data|capabilities|sha256|slice-sha256|detect|inspect-gpt|inspect-super-used|extract-stream|apply-delta|assemble-super|write-gpt-5part|copy-verify> ...\n");
         return 2;
+    }
+    if (argc == 4 && !strcmp(argv[1], "check-source")) {
+        return policy_matches(argv[2], false) && compatible_users(argv[3]) ? 0 : 1;
+    }
+    if (argc == 5 && !strcmp(argv[1], "check-data")) {
+        return policy_matches(argv[2], false) && policy_matches(argv[3], true)
+            && compatible_users(argv[4]) ? 0 : 1;
     }
     if (strcmp(argv[1], "capabilities") == 0 && argc == 2) {
         return cmd_capabilities();

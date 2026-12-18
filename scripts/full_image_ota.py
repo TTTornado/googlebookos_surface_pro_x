@@ -219,7 +219,8 @@ def install(
     records['bin/spx-ota-boot'] = new_record(0o100755)
     bodies['bin/spx-internal-install'] = install_bytes
     records['bin/spx-internal-install'] = new_record(0o100755)
-    bodies['etc/spx-ota-info'] = info_text
+    from stock_user_payload import ota_data_policy
+    bodies['etc/spx-ota-info'] = info_text + f'SPX_DATA_POLICY={ota_data_policy(bodies)}\n'.encode()
     records['etc/spx-ota-info'] = new_record(0o100644)
 
     if 'init' in bodies:

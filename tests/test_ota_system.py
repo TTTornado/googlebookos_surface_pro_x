@@ -25,6 +25,8 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 
+sys.path.insert(0, str(ROOT / 'tests'))
+from ota_fixtures import compatible_data, initrd
 import build_ota_package as ota_pkg
 import disk_image as d
 import full_image_advanced_control as adv_ctrl
@@ -67,7 +69,7 @@ def make_esp_tree(root, kernel=b'KERNEL-V1', initramfs=b'INITRAMFS-V1', fw_extra
     )
     for dname in ('EFI/SQ2Nat', 'EFI/SQ2Res'):
         (root / dname / 'Image').write_bytes(kernel)
-        (root / dname / 'initramfs.cpio.gz').write_bytes(initramfs)
+        (root / dname / 'initramfs.cpio.gz').write_bytes(initrd(initramfs))
         (root / dname / 'start.efi').write_bytes(b'START-' + dname.encode())
     (root / 'firmware/qcom/modem.bin').write_bytes(fw_extra)
     return root
@@ -81,7 +83,8 @@ class OtaSystemTests(unittest.TestCase):
         cls.host_tool = cls.work / 'spx-ota-tool'
         subprocess.run(
             ['gcc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-             str(ROOT / 'probe/ota/spx-ota-tool.c'), '-o', str(cls.host_tool)],
+             str(ROOT / 'probe/ota/spx-ota-tool.c'), str(ROOT / 'tests/ota_ioctl_fixture.c'),
+             '-Wl,--wrap=ioctl', '-o', str(cls.host_tool)],
             check=True,
         )
 
@@ -143,6 +146,40 @@ class OtaSystemTests(unittest.TestCase):
             self.assertTrue(out_super.read_bytes().startswith(super_data))
             self.assertTrue(out_esp.read_bytes().startswith(esp_data))
 
+    def test_reject_unknown_target_even_with_stock_marker(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            esp = make_esp_tree(root / 'esp', kernel=b'K', initramfs=b'I', fw_extra=b'F', release='v1')
+            for bad in (initrd(b'old', option='wait'), initrd(b'other', option='fileencryption=other'),
+                        initrd(b'legacy', init=b'apply-single-user /newroot || fail single-user-policy\nexec native-handoff /newroot\n')):
+                (esp / 'EFI/SQ2Nat/initramfs.cpio.gz').write_bytes(bad)
+                with self.assertRaisesRegex(ValueError, 'target data policy'):
+                    ota_pkg.build_ota_package(output_dir=root / 'out', esp_tree=esp, mode='esp')
+
+    def test_check_data_requires_exact_bilateral_policy_and_every_user(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            compatible_data(root)
+            info = root / 'spx-ota-info'
+            manifest = root / 'manifest'
+            policy = 'DATA_POLICY=stock-hsum-ext4-fbe-v2\n'
+            valid = 'SCHEMA=2\n' + policy
+            cmd = [self.host_tool, 'check-data', info, manifest, root]
+            for bad in ('', 'SCHEMA=1\n' + policy, 'SCHEMA=2\n', valid + policy,
+                        valid + 'SCHEMA=1\n', valid + 'DATA_POLICY=unknown\n', valid.rstrip()):
+                manifest.write_text(bad)
+                self.assertNotEqual(subprocess.call(cmd), 0, bad)
+            manifest.write_text(valid)
+            self.assertEqual(subprocess.call(cmd), 0)
+            for bad in ('', 'SPX_DATA_POLICY=legacy-unencrypted\n', 'SPX_' + policy + 'SPX_' + policy):
+                info.write_text(bad)
+                self.assertNotEqual(subprocess.call(cmd), 0)
+            compatible_data(root)
+            (root / 'user_de/23').mkdir()
+            self.assertNotEqual(subprocess.call(cmd), 0)
+            (root / 'user_de/23/v2').touch()
+            self.assertEqual(subprocess.call(cmd), 0)
+
     def test_build_ota_package_auto_delta_and_full_modes(self):
         with tempfile.TemporaryDirectory() as td:
             td = Path(td)
@@ -171,6 +208,9 @@ class OtaSystemTests(unittest.TestCase):
             with tarfile.open(ota_v1['archive'], 'r:gz') as tar:
                 names = tar.getnames()
                 self.assertIn('ota-manifest.json', names)
+                self.assertIn(b'SCHEMA=2\n', tar.extractfile('ota-manifest.kv').read())
+                self.assertIn(b'DATA_POLICY=stock-hsum-ext4-fbe-v2\n', tar.extractfile('ota-manifest.kv').read())
+                self.assertIn(b'"data_policy": "stock-hsum-ext4-fbe-v2"', tar.extractfile('ota-manifest.json').read())
                 self.assertIn('ota-manifest.kv', names)
                 self.assertIn('ota-files.tsv', names)
                 self.assertNotIn('payload/super.img', names)
@@ -467,7 +507,13 @@ class OtaSystemTests(unittest.TestCase):
         self.assertIn('bin/spx-ota-tool', bodies)
         self.assertIn('bin/spx-ota-stage', bodies)
         self.assertIn('bin/spx-ota-boot', bodies)
-        self.assertIn('etc/spx-ota-info', bodies)
+        self.assertIn(b'SPX_DATA_POLICY=unknown\n', bodies['etc/spx-ota-info'])
+        from stock_user_payload import strip_legacy_single_user, enable_fstab_fbe
+        stock = {'init': strip_legacy_single_user(init_src),
+                 'etc/fstab.sq2-native': enable_fstab_fbe(b'dev /data ext4 rw wait\n')}
+        fi_ota.install({}, stock, lambda mode: mode, compiled_ota_tool=arm64_tool)
+        info = fi_ota.update_ota_info_super_sha256(stock['etc/spx-ota-info'], 'a' * 64)
+        self.assertIn(b'SPX_DATA_POLICY=stock-hsum-ext4-fbe-v2\n', info)
         self.assertIn(b'/bin/spx-ota-stage', bodies['init'])
         self.assertIn(b'SPX-OTA-RESULT.txt', bodies['init'])
         legacy_init = init_src.replace(fi_ota.EARLY_ANCHOR, fi_ota.LEGACY_EARLY_HOOK + fi_ota.EARLY_ANCHOR, 1)

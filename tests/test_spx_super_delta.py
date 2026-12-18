@@ -11,6 +11,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 
+sys.path.insert(0, str(ROOT / 'tests'))
+from ota_fixtures import compatible_data, initrd
 import build_ota_package as bop
 import disk_image as di
 import full_image as fi
@@ -54,7 +56,7 @@ def build_mock_esp_tree(esp_dir, marker_extra='v286'):
     (esp / 'EFI/BOOT').mkdir(parents=True, exist_ok=True)
     (esp / 'SPX-IMAGE.txt').write_text(f'SPX_IMAGE_FORMAT=1\nSPX_RELEASE={marker_extra}\n', encoding='utf-8')
     (esp / 'EFI/SQ2Nat/Image').write_bytes(b'KERNEL-' + marker_extra.encode())
-    (esp / 'EFI/SQ2Nat/initramfs.cpio.gz').write_bytes(b'INITRD-' + marker_extra.encode())
+    (esp / 'EFI/SQ2Nat/initramfs.cpio.gz').write_bytes(initrd(b'INITRD-' + marker_extra.encode()))
     (esp / 'EFI/BOOT/grub.cfg').write_text("set default=spx-single-user\nchainloader /EFI/SQ2Nat/start.efi\n", encoding='utf-8')
     return esp
 
@@ -66,7 +68,8 @@ class SpxSuperDeltaTests(unittest.TestCase):
         cls.host_tool = Path(cls._tmp.name) / 'spx-ota-tool'
         subprocess.run(
             ['gcc', '-std=c11', '-Os', '-Wall', '-Wextra', '-Werror',
-             str(ROOT / 'probe/ota/spx-ota-tool.c'), '-o', str(cls.host_tool)],
+             str(ROOT / 'probe/ota/spx-ota-tool.c'), str(ROOT / 'tests/ota_ioctl_fixture.c'),
+             '-Wl,--wrap=ioctl', '-o', str(cls.host_tool)],
             check=True,
         )
 
@@ -209,8 +212,8 @@ class SpxSuperDeltaTests(unittest.TestCase):
                 # Set up simulated device ESP, userdata (with ART dalvik-cache & user app), and super.
                 dev_esp = build_mock_esp_tree(root / 'dev-esp', '16471258')
                 dev_data = root / 'dev-data'
-                (dev_data / 'ota').mkdir(parents=True)
-                shutil.copy2(report['archive'], dev_data / 'ota/pending.pkg')
+                (dev_data / 'spx-ota').mkdir(parents=True)
+                shutil.copy2(report['archive'], dev_data / 'spx-ota/pending.pkg')
                 (dev_data / 'app/user.apk').parent.mkdir(parents=True)
                 (dev_data / 'app/user.apk').write_bytes(b'USER_APP_KEEP')
                 (dev_data / 'system/package_cache/stale').parent.mkdir(parents=True)
@@ -221,7 +224,7 @@ class SpxSuperDeltaTests(unittest.TestCase):
 
                 # Write SPX-OTA-PENDING
                 (dev_esp / 'SPX-OTA-PENDING').write_text(
-                    'PACKAGE_REL=ota/pending.pkg\n'
+                    'PACKAGE_REL=spx-ota/pending.pkg\n'
                     f"PACKAGE_SHA256={report['archive_sha256']}\n"
                     'PACKAGE_KIND=manifest\n'
                     'APPLY_SUPER=1\n'
@@ -240,7 +243,7 @@ class SpxSuperDeltaTests(unittest.TestCase):
                     SPX_OTA_TOOL=str(self.host_tool),
                     SPX_OTA_SUPER_DEV=str(fx['dev_super']),
                     SPX_OTA_SUPER_SLICES=str(slices_file),
-                    SPX_OTA_DATA_DIR=str(dev_data),
+                    SPX_OTA_DATA_DIR=str(dev_data), SPX_OTA_ETC=compatible_data(dev_data),
                     SPX_OTA_NO_REBOOT='1',
                 )
                 proc = subprocess.run(
@@ -260,8 +263,8 @@ class SpxSuperDeltaTests(unittest.TestCase):
                 self.assertFalse((dev_data / 'dalvik-cache/arm64/system@framework@services.jar@classes.odex').exists())
                 self.assertFalse((dev_data / 'dalvik-cache/arm64/vendor@app@Test@Test.apk@classes.odex').exists())
                 self.assertFalse((dev_data / 'system/package_cache/stale').exists())
-                self.assertFalse((dev_data / 'ota/super-stage').exists())
-                self.assertFalse((dev_data / 'ota/pending.pkg').exists())
+                self.assertFalse((dev_data / 'spx-ota/super-stage').exists())
+                self.assertFalse((dev_data / 'spx-ota/pending.pkg').exists())
 
     def test_spx_ota_stage_fails_closed_on_source_mismatch_and_small_super(self):
         with tempfile.TemporaryDirectory() as td:
@@ -287,10 +290,10 @@ class SpxSuperDeltaTests(unittest.TestCase):
 
             dev_esp = build_mock_esp_tree(root / 'dev-esp', '16471258')
             dev_data = root / 'dev-data'
-            (dev_data / 'ota').mkdir(parents=True)
-            shutil.copy2(report['archive'], dev_data / 'ota/pending.pkg')
+            (dev_data / 'spx-ota').mkdir(parents=True)
+            shutil.copy2(report['archive'], dev_data / 'spx-ota/pending.pkg')
             (dev_esp / 'SPX-OTA-PENDING').write_text(
-                'PACKAGE_REL=ota/pending.pkg\n'
+                'PACKAGE_REL=spx-ota/pending.pkg\n'
                 f"PACKAGE_SHA256={report['archive_sha256']}\n"
                 'PACKAGE_KIND=manifest\nAPPLY_SUPER=1\nWIPE_DATA=0\nVERSION=v0.9.4-286.R2\n',
                 encoding='utf-8',
@@ -301,7 +304,7 @@ class SpxSuperDeltaTests(unittest.TestCase):
             env = dict(os.environ,
                        SPX_OTA_ESP=str(dev_esp), SPX_OTA_RUN=str(root / 'run'),
                        SPX_OTA_TOOL=str(self.host_tool), SPX_OTA_SUPER_DEV=str(corrupt_super),
-                       SPX_OTA_SUPER_SLICES=str(slices_file), SPX_OTA_DATA_DIR=str(dev_data),
+                       SPX_OTA_SUPER_SLICES=str(slices_file), SPX_OTA_DATA_DIR=str(dev_data), SPX_OTA_ETC=compatible_data(dev_data),
                        SPX_OTA_NO_REBOOT='1')
             proc = subprocess.run(['sh', str(ROOT / 'probe/ota/spx-ota-stage')], env=env, capture_output=True, text=True)
             self.assertNotEqual(proc.returncode, 0)
@@ -314,7 +317,7 @@ class SpxSuperDeltaTests(unittest.TestCase):
             small_super = root / 'small_super.img'
             small_super.write_bytes(b'\x00' * (fx['target_super_bytes'] - M))
             (dev_esp / 'SPX-OTA-PENDING').write_text(
-                'PACKAGE_REL=ota/pending.pkg\n'
+                'PACKAGE_REL=spx-ota/pending.pkg\n'
                 f"PACKAGE_SHA256={report['archive_sha256']}\n"
                 'PACKAGE_KIND=manifest\nAPPLY_SUPER=1\nWIPE_DATA=0\nVERSION=v0.9.4-286.R2\n',
                 encoding='utf-8',
@@ -340,17 +343,20 @@ class SpxSuperDeltaTests(unittest.TestCase):
             )
 
             data_root = root / 'android-root'
+            compatible_data(data_root / 'data')
+            (data_root / 'data/user_de/0').mkdir()
+            (data_root / 'data/user_de/0/v2').touch()
             app_files = data_root / 'data/user_de/0/org.surface.advancedcontrol/files'
             app_files.mkdir(parents=True)
-            (data_root / 'data/ota').mkdir(parents=True)
+            (data_root / 'data/spx-ota').mkdir(parents=True)
             dev_esp = build_mock_esp_tree(root / 'dev-esp', '16471258')
             etc_dir = root / 'etc'
             etc_dir.mkdir()
-            (etc_dir / 'spx-ota-info').write_text('SPX_OTA_VERSION=v0.9.3\n', encoding='utf-8')
+            (etc_dir / 'spx-ota-info').write_text('SPX_DATA_POLICY=stock-hsum-ext4-fbe-v2\nSPX_OTA_VERSION=v0.9.3\n', encoding='utf-8')
             (etc_dir / 'sq2-ssd-super-slices').write_bytes(fx['base_slices_txt'])
             (root / 'run').mkdir()
             wrapper = root / 'android-wrap.sh'
-            wrapper.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
+            wrapper.write_text('#!/bin/sh\ncase "$*" in "cmd activity get-current-user") echo 0; exit 0;; "cmd user list") echo "UserInfo{0:Admin:13}"; exit 0;; esac\nexit 0\n', encoding='utf-8')
             wrapper.chmod(0o755)
 
             def run_boot(req_body, super_dev):
