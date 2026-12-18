@@ -119,9 +119,9 @@ write_standard_grub_cfg() {
     else
         cat > "$_wg_dst.spxtmp" <<'GRUBEOF'
 set timeout=5
-set default=spx-single-user
+set default=spx-googlebook
 
-menuentry 'Surface Pro X Linux 6.18 - single user 0' --id spx-single-user {
+menuentry 'Surface Pro X Linux 6.18 - Googlebook OS' --id spx-googlebook {
  chainloader /EFI/SQ2Nat/start.efi
 }
 menuentry 'Surface Pro X Linux 6.18 - rescue (SSH / Wi-Fi / USB)' --id spx-rescue {
@@ -153,23 +153,8 @@ ensure_grub_boots_sq2nat() {
         return 0
     fi
 
-    if grep -qi 'bootmgfw\.efi' "$_eg_cfg" 2>/dev/null; then
-        if ! grep -q '/EFI/SQ2Nat/start\.efi' "$_eg_cfg" 2>/dev/null; then
-            cp "$_eg_cfg" "$_eg_cfg.ota-bak" 2>/dev/null || true
-            awk '{
-                if ($0 ~ /\/EFI\/SQ2/ && $0 !~ /\/EFI\/SQ2Res\//) {
-                    sub(/\/EFI\/SQ2[^\/ \t]*\/[^ \t]+\.efi/, "/EFI/SQ2Nat/start.efi")
-                }
-                print
-            }' "$_eg_cfg" > "$_eg_cfg.spxtmp" && mv -f "$_eg_cfg.spxtmp" "$_eg_cfg"
-            sync 2>/dev/null || true
-            log "Updated legacy chainloader inside Windows dual-boot grub.cfg -> /EFI/SQ2Nat/start.efi"
-        fi
-        return 0
-    fi
-
     if grep -q '/EFI/SQ2Nat/start\.efi' "$_eg_cfg" 2>/dev/null && \
-       tr -d '\r' < "$_eg_cfg" | grep -qE '^[[:space:]]*set[[:space:]]+default=(spx-single-user|"spx-single-user"|'\''spx-single-user'\''|0)[[:space:]]*$'; then
+       tr -d '\r' < "$_eg_cfg" | grep -qE '^[[:space:]]*set[[:space:]]+default=(spx-googlebook|"spx-googlebook"|'\''spx-googlebook'\''|spx-single-user|"spx-single-user"|'\''spx-single-user'\''|spx-stock-user|"spx-stock-user"|'\''spx-stock-user'\''|0)[[:space:]]*$'; then
         return 0
     fi
 

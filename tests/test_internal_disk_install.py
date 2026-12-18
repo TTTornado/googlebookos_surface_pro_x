@@ -151,7 +151,7 @@ class InternalDiskInstallTests(unittest.TestCase):
         (esp / 'firmware').mkdir(parents=True)
         (esp / 'SPX-IMAGE.txt').write_text('SPX_IMAGE_FORMAT=1\nSPX_RELEASE=6.18-hybrid-single-user\n')
         (esp / 'EFI/BOOT/BOOTAA64.EFI').write_bytes(b'MZ-BOOTAA64-EFI-PAYLOAD')
-        (esp / 'EFI/BOOT/grub.cfg').write_text('# stale dual-boot config with bootmgfw.efi\n')
+        (esp / 'EFI/BOOT/grub.cfg').write_text('# stale legacy grub config\n')
         (esp / 'EFI/BOOT/grubenv').write_text('# stale grubenv\n')
         (esp / 'EFI/SQ2Nat/start.efi').write_bytes(b'MZ-START-EFI')
         (esp / 'EFI/SQ2Nat/Image').write_bytes(b'LINUX-KERNEL-IMAGE')
@@ -369,7 +369,7 @@ class InternalDiskInstallTests(unittest.TestCase):
             self.assertTrue((esp_out / 'firmware/board.bin').is_file())
             grub_cfg = (esp_out / 'EFI/BOOT/grub.cfg').read_text()
             self.assertIn('/EFI/SQ2Nat/start.efi', grub_cfg)
-            self.assertNotIn('bootmgfw.efi', grub_cfg)
+            self.assertNotIn('stale legacy', grub_cfg)
             self.assertFalse((esp_out / 'EFI/BOOT/grubenv').exists())
             self.assertFalse((esp_out / 'SPX-BOOT-SOURCE.txt').exists())
             self.assertFalse((esp_out / 'SPX-USERDATA-GROWN.txt').exists())
@@ -426,10 +426,14 @@ class InternalDiskInstallTests(unittest.TestCase):
                 'exit 2\n'
             )
             fake_installer.chmod(0o755)
+            wrapper = root / 'mock-android'
+            wrapper.write_text('#!/bin/sh\ncase "$*" in "cmd activity get-current-user") echo 0; exit 0;; "cmd user list") echo "UserInfo{0:Admin:13}"; exit 0;; esac\n')
+            wrapper.chmod(0o755)
 
             env = os.environ.copy()
             env.update({
                 'SPX_OTA_BOOT_WAIT': '0',
+                'SPX_OTA_ANDROID_WRAPPER': str(wrapper),
                 'SPX_OTA_CLAIM_INTENT': '0',
                 'SPX_OTA_TEST_USER': '0',
                 'SPX_OTA_ONCE': '1',
@@ -498,6 +502,7 @@ class InternalDiskInstallTests(unittest.TestCase):
                 (mock_bin / 'pidof').chmod(0o755)
                 (mock_bin / 'nsenter').write_text(
                     '#!/bin/sh\n'
+                    'case "$*" in *"cmd activity get-current-user") echo 0; exit 0;; *"cmd user list") echo "UserInfo{0:Admin:13}"; exit 0;; esac\n'
                     f'printf "%s\\n" "$*" >> "{calls_log}"\n'
                     f'printf "PATH=%s\\nBOOTCLASSPATH=%s\\nANDROID_ROOT=%s\\nANDROID_DATA=%s\\n" "${{PATH:-}}" "${{BOOTCLASSPATH:-}}" "${{ANDROID_ROOT:-}}" "${{ANDROID_DATA:-}}" > "{env_log}"\n'
                     'exit 0\n'
@@ -556,6 +561,8 @@ class InternalDiskInstallTests(unittest.TestCase):
                     '#!/bin/sh\n'
                     f'printf "%s\\n" "$*" >> "{calls_log}"\n'
                     'case "$*" in\n'
+                    '  "cmd activity get-current-user") echo 0; exit 0 ;;\n'
+                    '  "cmd user list") echo "UserInfo{0:Admin:13}"; exit 0 ;;\n'
                     '  "svc power shutdown"|"cmd activity start-activity "*) exit 1 ;;\n'
                     '  "setprop sys.powerctl shutdown,userrequested") exit 0 ;;\n'
                     'esac\n'
@@ -578,6 +585,8 @@ class InternalDiskInstallTests(unittest.TestCase):
                 self.assertEqual(
                     fallback_calls,
                     [
+                        'cmd user list',
+                        'cmd activity get-current-user',
                         'svc power shutdown',
                         'cmd activity start-activity -a com.android.internal.intent.action.REQUEST_SHUTDOWN -f 0x10000000 --ez android.intent.extra.KEY_CONFIRM false',
                         'setprop sys.powerctl shutdown,userrequested',

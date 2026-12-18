@@ -61,9 +61,9 @@ def make_esp_tree(root, kernel=b'KERNEL-V1', initramfs=b'INITRAMFS-V1', fw_extra
     (root / 'SPX-IMAGE.txt').write_text(f'SPX_IMAGE_FORMAT=1\nSPX_RELEASE={release}\n')
     (root / 'EFI/BOOT/BOOTAA64.EFI').write_bytes(b'GRUB-BIN')
     (root / 'EFI/BOOT/grub.cfg').write_text(
-        "set timeout=5\nset default=spx-single-user\n"
-        "menuentry 'Googlebook OS' --id spx-single-user { chainloader /EFI/SQ2Nat/start.efi }\n"
-        "menuentry 'Windows' --id windows { chainloader /EFI/Microsoft/Boot/bootmgfw.efi }\n"
+        "set timeout=5\nset default=spx-googlebook\n"
+        "menuentry 'Googlebook OS' --id spx-googlebook { chainloader /EFI/SQ2Nat/start.efi }\n"
+        "menuentry 'Rescue' --id spx-rescue { chainloader /EFI/SQ2Res/start.efi }\n"
     )
     for dname in ('EFI/SQ2Nat', 'EFI/SQ2Res'):
         (root / dname / 'Image').write_bytes(kernel)
@@ -708,8 +708,8 @@ esac
             td = Path(td)
             src_cfg = td / 'src-grub.cfg'
             src_cfg.write_text(
-                "set timeout=5\nset default=spx-single-user\n"
-                "menuentry 'Surface Pro X Linux 6.18' --id spx-single-user {\n"
+                "set timeout=5\nset default=spx-googlebook\n"
+                "menuentry 'Surface Pro X Linux 6.18' --id spx-googlebook {\n"
                 " chainloader /EFI/SQ2Nat/start.efi\n}\n"
                 "menuentry 'Rescue' --id spx-rescue {\n"
                 " chainloader /EFI/SQ2Res/start.efi\n}\n"
@@ -740,41 +740,32 @@ esac
             self.assertFalse((esp1 / 'EFI/BOOT/grubenv').exists())
             self.assertTrue((esp1 / 'EFI/BOOT/grubenv.ota-bak').is_file())
 
-            # Case 2: Windows dual-boot grub.cfg already pointing to SQ2Nat -> preserved untouched
+            # Case 2: Non-SQ2Nat default grub.cfg (e.g. set default=other) -> replaced with standard SQ2Nat menu
             esp2 = td / 'esp2'
             (esp2 / 'EFI/BOOT').mkdir(parents=True)
-            dual_cfg = (
-                "set timeout=7\nset default=windows\n"
-                "menuentry 'Googlebook OS' --id spx-single-user {\n"
+            other_cfg = (
+                "set timeout=7\nset default=other\n"
+                "menuentry 'Googlebook OS' --id spx-googlebook {\n"
                 " chainloader /EFI/SQ2Nat/start.efi\n}\n"
-                "menuentry 'Windows' --id windows {\n"
-                " chainloader /EFI/Microsoft/Boot/bootmgfw.efi\n}\n"
+                "menuentry 'Other' --id other {\n"
+                " chainloader /EFI/Other/bootaa64.efi\n}\n"
             )
-            (esp2 / 'EFI/BOOT/grub.cfg').write_text(dual_cfg)
+            (esp2 / 'EFI/BOOT/grub.cfg').write_text(other_cfg)
             out2 = run_ensure(esp2)
-            self.assertIn('GRUB_ACTION=preserved_dualboot', out2)
-            self.assertEqual((esp2 / 'EFI/BOOT/grub.cfg').read_text(), dual_cfg)
+            self.assertIn('GRUB_ACTION=replaced_legacy_grub', out2)
+            repaired2 = (esp2 / 'EFI/BOOT/grub.cfg').read_text()
+            self.assertIn('set default=spx-googlebook', repaired2)
+            self.assertIn('/EFI/SQ2Nat/start.efi', repaired2)
+            self.assertEqual((esp2 / 'EFI/BOOT/grub.cfg.ota-bak').read_text(), other_cfg)
 
-            # Case 3: Windows dual-boot grub.cfg with legacy SQ2N19 + SQ2Res -> rewrites only SQ2N19
+            # Case 3: Missing grub.cfg -> installs standard SQ2Nat menu
             esp3 = td / 'esp3'
-            (esp3 / 'EFI/BOOT').mkdir(parents=True)
-            dual_legacy = (
-                "set timeout=5\nset default=spx-single-user\n"
-                "menuentry 'Googlebook OS' --id spx-single-user {\n"
-                " chainloader /EFI/SQ2N19/start.efi\n}\n"
-                "menuentry 'Rescue' --id spx-rescue {\n"
-                " chainloader /EFI/SQ2Res/start.efi\n}\n"
-                "menuentry 'Windows' --id windows {\n"
-                " chainloader /EFI/Microsoft/Boot/bootmgfw.efi\n}\n"
-            )
-            (esp3 / 'EFI/BOOT/grub.cfg').write_text(dual_legacy)
+            esp3.mkdir(parents=True)
             out3 = run_ensure(esp3)
-            self.assertIn('GRUB_ACTION=repaired_dualboot', out3)
-            repaired3 = (esp3 / 'EFI/BOOT/grub.cfg').read_text()
-            self.assertIn('/EFI/SQ2Nat/start.efi', repaired3)
-            self.assertIn('/EFI/SQ2Res/start.efi', repaired3)
-            self.assertIn('/EFI/Microsoft/Boot/bootmgfw.efi', repaired3)
-            self.assertNotIn('SQ2N19', repaired3)
+            self.assertIn('GRUB_ACTION=installed_missing', out3)
+            installed3 = (esp3 / 'EFI/BOOT/grub.cfg').read_text()
+            self.assertIn('/EFI/SQ2Nat/start.efi', installed3)
+            self.assertIn('/EFI/SQ2Res/start.efi', installed3)
 
             # Case 4: Custom single-OS grub.cfg already defaulting to spx-single-user -> preserved
             esp4 = td / 'esp4'

@@ -574,9 +574,9 @@ write_standard_grub_cfg() {
     _wg_dst="$1"
     cat > "$_wg_dst.spxtmp" <<'GRUBEOF'
 set timeout=5
-set default=spx-single-user
+set default=spx-googlebook
 
-menuentry 'Surface Pro X Linux 6.18 - single user 0' --id spx-single-user {
+menuentry 'Surface Pro X Linux 6.18 - Googlebook OS' --id spx-googlebook {
  chainloader /EFI/SQ2Nat/start.efi
 }
 menuentry 'Surface Pro X Linux 6.18 - rescue (SSH / Wi-Fi / USB)' --id spx-rescue {
