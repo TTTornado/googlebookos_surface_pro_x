@@ -292,6 +292,8 @@ def build_parser():
                       help='only build line: Mesa GLES/Turnip + QTI gralloc/mapper5/HWC')
     full.add_argument('--with-custom-wallpaper', action='store_true',
                       help='opt into custom DefaultWallpaperOverlayMica.apk bind-mount override')
+    full.add_argument('--disable-fbe', action='store_true',
+                      help='diagnostic only: omit ext4 FBE v2 encryption flag on /data fstab entries')
     full.add_argument('--camera-inputs', type=Path,
                       help='shared camera binaries and CAMERA.json; default PRIVATE_ROOT/camera for hybrid')
     full.set_defaults(without_camera=False)

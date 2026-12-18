@@ -13,9 +13,8 @@ number=$(cat /sys/class/block/$node/partition)
 start=$(cat /sys/class/block/$node/start)
 size=$(cat /sys/class/block/$node/size)
 sectors=$(cat /sys/class/block/$parent/size)
-# Never grow across another partition, even with an unfamiliar image layout.
-# Dual-boot disks may place Windows partitions (e.g. WinRE) strictly after
-# userdata; reject any overlap and cap growth just before the next partition.
+# Never grow across another partition, even with an unfamiliar image layout;
+# reject any overlap and cap growth just before any subsequent partition.
 next_start=
 for p in /sys/class/block/$parent/*; do
     [ -f "$p/partition" ] || continue

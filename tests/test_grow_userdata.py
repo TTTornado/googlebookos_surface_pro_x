@@ -211,18 +211,18 @@ class GrowFixture(unittest.TestCase):
         self.assertFalse((self.p/'esp/SPX-USERDATA-GROWN.txt').exists())
         self.assertEqual(self.state()['partitions']['1']['size'], PART_SIZE)
 
-    def test_dualboot_partition_strictly_after_userdata_caps_growth_and_resizes_fs(self):
-        winre_start = PART_START + PART_SIZE + 8192
+    def test_partition_strictly_after_userdata_caps_growth_and_resizes_fs(self):
+        next_part_start = PART_START + PART_SIZE + 8192
         other = self.p/'sys/devices/platform/nvme0n1/nvme0n1p2'
         other.mkdir()
         (other/'partition').write_text('2\n')
-        (other/'start').write_text(str(winre_start) + '\n')
+        (other/'start').write_text(str(next_part_start) + '\n')
         (other/'size').write_text('1024000\n')
         (self.p/'sys/class/block/nvme0n1/nvme0n1p2').symlink_to(
             '../../../devices/platform/nvme0n1/nvme0n1p2')
         r = self.run_helper()
         self.assertEqual(r.returncode, 0, r.stderr)
-        expected_size = winre_start - PART_START
+        expected_size = next_part_start - PART_START
         part = self.state()['partitions']['1']
         self.assertEqual(part['size'], expected_size)
         self.assertEqual((self.p/'esp/SPX-USERDATA-GROWN.txt').read_text().strip(),

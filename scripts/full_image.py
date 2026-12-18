@@ -1186,6 +1186,14 @@ def assemble_runtime(private, output, compiled=None, graphics='hybrid', camera=N
         if rel in KSU_EXACT_PATHS or rel.startswith(KSU_PREFIXES):
             bodies.pop(rel, None)
             records.pop(rel, None)
+    if enable_fbe:
+        updated_fstab = False
+        for rel in FSTAB_PATHS:
+            if rel in bodies:
+                bodies[rel] = enable_fstab_fbe(bodies[rel])
+                updated_fstab = True
+        if any(k.startswith('etc/fstab') or k.endswith('.fstab') for k in bodies):
+            require(updated_fstab, 'FBE requested but no supported fstab exists in runtime')
     install_userdata_growth(records, bodies, compiled_helpers.get('bin/resize-userdata-partition'))
     if camera is not None:
         from full_image_camera import install
@@ -1347,7 +1355,7 @@ def build(args, compile_kernel):
     kernel_cross = None
     kernel_ksu_strip_report = None
     with_custom_wallpaper = bool(getattr(args, 'with_custom_wallpaper', False))
-    enable_fbe = False
+    enable_fbe = not bool(getattr(args, 'disable_fbe', False))
     patch_report = None
     if args.kernel_mode=='source' and not reuse:
         source=private/'kernel-6.18/source'
@@ -1567,7 +1575,8 @@ def build(args, compile_kernel):
         disk_args.additional_firmware = extra_firmware
     report=disk_build(disk_args)
     ota_report = None
-    if not getattr(args, 'skip_ota', False):
+    # Diagnostic unencrypted images are for fresh installs only.
+    if enable_fbe and not getattr(args, 'skip_ota', False):
         from build_ota_package import build_ota_package
         requested_ota_mode = getattr(args, 'ota_mode', 'auto')
         effective_ota_mode = (
