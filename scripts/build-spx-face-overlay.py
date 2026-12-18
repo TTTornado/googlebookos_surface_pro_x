@@ -3,23 +3,18 @@
 import argparse
 import os
 from pathlib import Path
+import toolchains
 import shutil
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 OVERLAY_SRC = ROOT / "probe/face/overlay"
-DEFAULT_SDK = Path(
-    os.environ.get(
-        "SQ2_ANDROID_SDK",
-        "/mnt/spx-workspace/toolchains/sq2-graphics/sdk",
-    )
-)
+DEFAULT_SDK = toolchains.find_sdk()[0]
 
 
 def sdk_tools_available(sdk: Path = DEFAULT_SDK) -> bool:
-    tools = Path(sdk) / "android-15"
-    platform = Path(sdk) / "android-35/android.jar"
+    platform, tools = toolchains.sdk_paths(sdk)
     return (
         (tools / "aapt2").is_file()
         and (tools / "zipalign").is_file()
@@ -36,8 +31,7 @@ def build_overlay(
     ephemeral_keystore: bool = False,
 ) -> Path:
     sdk = Path(sdk).resolve()
-    tools = sdk / "android-15"
-    platform_jar = sdk / "android-35/android.jar"
+    platform_jar, tools = toolchains.sdk_paths(sdk)
     out = Path(output).resolve()
     out.mkdir(parents=True, exist_ok=True)
 
@@ -46,10 +40,14 @@ def build_overlay(
         if ephemeral_keystore:
             key = tmp_dir / "ephemeral.keystore"
         else:
-            key = (keystore or ROOT / "private/spx-face/overlay.keystore").resolve()
-            key.parent.mkdir(parents=True, exist_ok=True)
+            key = (keystore or Path(os.environ.get(
+                "SPX_ADVANCED_CONTROL_KEYSTORE",
+                ROOT / "private/advanced-control/signing.keystore",
+            ))).resolve()
+            if not key.is_file():
+                raise FileNotFoundError("Existing Advanced Control signing key is required")
 
-        if not key.exists():
+        if ephemeral_keystore:
             subprocess.run(
                 [
                     "keytool",

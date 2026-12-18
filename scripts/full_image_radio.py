@@ -41,17 +41,8 @@ def _verify_arm64_elf(data: bytes, label: str) -> None:
 
 def build_radio_overlay(output: Path) -> bytes:
     sdk = _find_sdk()
-    platform, tools = sdk / 'android-35/android.jar', sdk / 'android-15'
-    key = Path(os.environ.get('SPX_RADIO_OVERLAY_KEYSTORE',
-                              str(ROOT / 'private/sq2-radio/local.keystore')))
-    key.parent.mkdir(parents=True, exist_ok=True)
-    if not key.exists():
-        subprocess.run([
-            'keytool', '-genkeypair', '-keystore', str(key),
-            '-storepass', 'android', '-keypass', 'android', '-alias', 'sq2-radio',
-            '-keyalg', 'RSA', '-keysize', '2048', '-validity', '3650',
-            '-dname', 'CN=Local Radio Overlay',
-        ], check=True, capture_output=True)
+    platform, tools = toolchains.sdk_paths(sdk)
+    key = toolchains.advanced_control_key('SPX_RADIO_OVERLAY_KEYSTORE')
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='sq2-radio-overlay-') as tmp:
@@ -113,7 +104,7 @@ def install(records, bodies, new_record, *, private: Path | None = None,
     if RADIO_OVERLAY_TARGET in bodies:
         if radio_overlay is None:
             sdk = _find_sdk()
-            if (sdk / 'android-35/android.jar').is_file() and (sdk / 'android-15/aapt2').is_file():
+            if all(p.exists() for p in toolchains.sdk_paths(sdk)):
                 with tempfile.TemporaryDirectory(prefix='sq2-radio-overlay-') as tmp:
                     radio_overlay = build_radio_overlay(Path(tmp) / 'sq2-radio-overlay.apk')
         if radio_overlay is not None:

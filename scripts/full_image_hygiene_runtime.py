@@ -9,6 +9,7 @@ Provides:
 import argparse
 import os
 from pathlib import Path
+import toolchains
 import struct
 import subprocess
 import tempfile
@@ -24,56 +25,20 @@ def _find_cache() -> Path:
     env_cache = os.environ.get('SPX_CACHE_ROOT')
     if env_cache:
         return Path(env_cache)
-    for cand in (Path('/mnt/spx-workspace/toolchains'), Path('/root/.cache')):
-        if cand.is_dir():
-            return cand
-    return Path('/root/.cache')
+    return toolchains.platform_root()/'platform/toolchains'
 
 
-def _find_sdk() -> Path:
-    env_sdk = os.environ.get('SQ2_ANDROID_SDK')
-    if env_sdk:
-        return Path(env_sdk)
-    cache = _find_cache()
-    for cand in (
-        cache / 'sq2-graphics/sdk',
-        Path('/mnt/spx-workspace/toolchains/sq2-graphics/sdk'),
-        Path('/root/.cache/sq2-graphics/sdk'),
-    ):
-        if (cand / 'android-35/android.jar').is_file() and (cand / 'android-15/aapt2').is_file():
-            return cand
-    return cache / 'sq2-graphics/sdk'
+def _find_sdk():
+    return toolchains.find_sdk()[0]
 
 
-def _find_ndk() -> Path:
-    cache = _find_cache()
-    for cand in (
-        cache / 'sq2-graphics/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64',
-        Path('/mnt/spx-workspace/toolchains/sq2-graphics/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64'),
-        Path('/root/.cache/sq2-graphics/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64'),
-    ):
-        if (cand / 'bin/aarch64-linux-android35-clang++').is_file():
-            return cand
-    return cache / 'sq2-graphics/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64'
+def _find_ndk():
+    return toolchains.find_llvm()[0]
 
 
 def _find_binder_lib(private: Path | None = None) -> Path | None:
-    env_lib = os.environ.get('SQ2_BINDER_LIB')
-    candidates = []
-    if env_lib:
-        candidates.append(Path(env_lib))
-    if private is not None:
-        candidates.append(Path(private) / 'lte/libbinder_ndk.so')
-    candidates.extend([
-        ROOT / 'private/build-inputs/lte/libbinder_ndk.so',
-        ROOT / 'out/lte-radio-20261103/libbinder_ndk.so',
-        Path('/mnt/spx-workspace/chromebookOS/private/build-inputs/lte/libbinder_ndk.so'),
-        Path('/mnt/spx-workspace/chromebookOS/out/hybrid-finish-platform-integrated-20261116-v2/platform/lib64/libbinder_ndk.so'),
-    ])
-    for cand in candidates:
-        if cand.is_file():
-            return cand
-    return None
+    lib = toolchains.binder_lib(private)
+    return lib if lib.is_file() else None
 
 
 def _verify_arm64_elf(data: bytes, label: str) -> None:
@@ -86,17 +51,8 @@ def _verify_arm64_elf(data: bytes, label: str) -> None:
 
 def build_systemui_overlay(output: Path) -> bytes:
     sdk = _find_sdk()
-    platform, tools = sdk / 'android-35/android.jar', sdk / 'android-15'
-    key = Path(os.environ.get('SPX_SYSTEMUI_OVERLAY_KEYSTORE',
-                              str(ROOT / 'private/systemui-overlay/signing.keystore')))
-    key.parent.mkdir(parents=True, exist_ok=True)
-    if not key.exists():
-        subprocess.run([
-            'keytool', '-genkeypair', '-keystore', str(key),
-            '-storepass', 'android', '-keypass', 'android', '-alias', 'spx-systemui-overlay',
-            '-keyalg', 'RSA', '-keysize', '2048', '-validity', '10000',
-            '-dname', 'CN=Surface SystemUI Overlay',
-        ], check=True, capture_output=True)
+    platform, tools = toolchains.sdk_paths(sdk)
+    key = toolchains.advanced_control_key('SPX_SYSTEMUI_OVERLAY_KEYSTORE')
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='spx-sysui-overlay-') as tmp:
@@ -164,7 +120,7 @@ def install(records, bodies, new_record, *, private: Path | None = None,
     if listing in bodies:
         if sysui_overlay is None:
             sdk = _find_sdk()
-            if (sdk / 'android-35/android.jar').is_file() and (sdk / 'android-15/aapt2').is_file():
+            if all(p.exists() for p in toolchains.sdk_paths(sdk)):
                 with tempfile.TemporaryDirectory(prefix='spx-sysui-overlay-') as tmp:
                     sysui_overlay = build_systemui_overlay(Path(tmp) / 'spx-systemui-overlay.apk')
         if sysui_overlay is not None:

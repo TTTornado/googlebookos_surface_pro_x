@@ -2,6 +2,7 @@
 import argparse
 import os
 from pathlib import Path
+import toolchains
 import subprocess
 import tempfile
 import zipfile
@@ -59,29 +60,13 @@ def patch_qti_stage_for_apk_mtime(stage_bytes):
 
 
 def _find_sdk():
-    env_sdk = os.environ.get('SQ2_ANDROID_SDK')
-    if env_sdk:
-        return Path(env_sdk)
-    for cand in (
-        Path('/mnt/spx-workspace/toolchains/sq2-graphics/sdk'),
-        Path('/root/.cache/sq2-graphics/sdk'),
-    ):
-        if (cand / 'android-35/android.jar').is_file() and (cand / 'android-15/aapt2').is_file():
-            return cand
-    return Path('/root/.cache/sq2-graphics/sdk')
+    return toolchains.find_sdk()[0]
 
 
 def build_apk(output):
     sdk = _find_sdk()
-    platform, tools = sdk / 'android-35/android.jar', sdk / 'android-15'
-    key = Path(os.environ.get('SPX_ADVANCED_CONTROL_KEYSTORE',
-                              str(ROOT / 'private/advanced-control/signing.keystore')))
-    key.parent.mkdir(parents=True, exist_ok=True)
-    if not key.exists():
-        subprocess.run(['keytool', '-genkeypair', '-keystore', str(key),
-                        '-storepass', 'android', '-keypass', 'android', '-alias', 'advanced-control',
-                        '-keyalg', 'RSA', '-keysize', '2048', '-validity', '10000',
-                        '-dname', 'CN=Surface Advanced Control'], check=True, capture_output=True)
+    platform, tools = toolchains.sdk_paths(sdk)
+    key = toolchains.advanced_control_key()
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     src = ROOT / 'probe/advanced-control'
