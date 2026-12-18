@@ -2,8 +2,8 @@
 """Reproducibly prepare upgraded mica (e.g., 286.R2) dynamic partitions & Android inputs.
 
 Pipeline:
-1. Extract & SHA-256-verify the 6 base (16471258) _a EROFS slices from template.img
-   (or an explicit --base-slices-dir).
+1. Verify the 6 base (16471258) _a EROFS slices from prepare-base.
+   Only explicit --template requests use a legacy image.
 2. Fetch/cache & SHA-256-verify the pinned official Google incremental OTA zips from
    configs/mica-ota-chain.json.
 3. Fetch/cache AOSP 17 ota_extractor + its transitive shared libraries via HTTP Range
@@ -37,7 +37,7 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CHAIN = ROOT / 'configs/mica-ota-chain.json'
 DEFAULT_CACHE = ROOT / 'private/mica-ota-cache'
-DEFAULT_TEMPLATE = ROOT / 'private/build-inputs/template.img'
+DEFAULT_SLICES = ROOT / 'private/build-inputs/mica/slices'
 CHUNK = 8 * 1024 * 1024
 M = 1048576
 
@@ -618,7 +618,7 @@ def extract_android_inputs(system_img, vendor_img, out_dir):
 def prepare_mica_ota_base(
     output_dir,
     chain_path=DEFAULT_CHAIN,
-    template=DEFAULT_TEMPLATE,
+    template=None,
     base_slices_dir=None,
     cache_dir=DEFAULT_CACHE,
     ota_extractor=None,
@@ -632,10 +632,12 @@ def prepare_mica_ota_base(
 
     partitions = list(chain['dynamic_partitions'])
     base_dir = cache_dir / f"stock_{chain['base']['build']}"
-    if base_slices_dir is not None:
-        verify_base_slices_dir(base_slices_dir, chain, base_dir)
-    else:
+    if template is not None:
+        if base_slices_dir is not None:
+            raise ValueError('Specify only one Mica base source')
         extract_base_slices_from_template(template, chain, base_dir)
+    else:
+        verify_base_slices_dir(base_slices_dir or DEFAULT_SLICES, chain, base_dir)
 
     exe = ensure_ota_extractor(chain, cache_dir, explicit_path=ota_extractor)
 
@@ -722,8 +724,9 @@ def prepare_mica_ota_base(
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--chain', type=Path, default=DEFAULT_CHAIN)
-    parser.add_argument('--template', type=Path, default=DEFAULT_TEMPLATE)
-    parser.add_argument('--base-slices-dir', type=Path, help='Optional directory with already-extracted 16471258 slices')
+    base = parser.add_mutually_exclusive_group()
+    base.add_argument('--template', type=Path, help='explicit legacy template for base partition extraction')
+    base.add_argument('--base-slices-dir', type=Path, help='default: private/build-inputs/mica/slices from prepare-base')
     parser.add_argument('--cache-dir', type=Path, default=DEFAULT_CACHE)
     parser.add_argument('--ota-extractor', type=Path, help='Optional pre-extracted x86_64 ota_extractor binary')
     parser.add_argument('--no-trim-vendor', action='store_true', help='Keep full stock vendor.img (+119 MiB ota_recovery.img)')

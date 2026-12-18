@@ -407,6 +407,10 @@ def build_parser():
     mode = build.add_mutually_exclusive_group()
     mode.add_argument('--core-only', action='store_true', help='explicit incomplete core compilation; excludes accepted external module overrides')
     mode.add_argument('--external-sources', type=Path, help='relocatable source root for the mandatory external module manifest')
+    base = commands.add_parser('prepare-base', help='prepare stock Android slices, framework files and ARM64 GRUB')
+    base.add_argument('--downloads', type=Path, default=ROOT/'private/downloads')
+    base.add_argument('--private-root', type=Path, default=DEFAULT_PRIVATE)
+    base.add_argument('--download', action='store_true', help='fetch missing pinned files')
     return parser
 
 
@@ -417,7 +421,10 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        if args.operation == 'import-private':
+        if args.operation == 'prepare-base':
+            from mica_recovery import prepare_base
+            report = prepare_base(args.downloads, args.private_root, args.download)
+        elif args.operation == 'import-private':
             from full_image import import_private
             report = import_private(args.resources, args.private_root)
         elif args.operation == 'full-image':
