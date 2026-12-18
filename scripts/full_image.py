@@ -266,8 +266,29 @@ def hybrid_runtime(
     )
 
     init = bodies.get('init', b'')
-    require(init.count(HYBRID_STAGE_LINE) == 1,
-            'Unknown closed-graphics stage in init: ' + HYBRID_STAGE_LINE.decode().strip())
+    legacy = HYBRID_STAGE_LINE in init
+    if legacy:
+        require(init.count(HYBRID_STAGE_LINE) == 1, 'Duplicate closed-graphics stage')
+    else:
+        # The source-built tree already separates the router, Turnip and QTI policy.
+        require(not any(helper in bodies or Path(helper).name.encode() in init
+                        for helper in HYBRID_CLOSED_HELPERS)
+                and not any(name == d or name.startswith(d+'/')
+                            for name in bodies for d in HYBRID_CLOSED_DIRS)
+                and not any(qti_prefix+'/root/'+rel in bodies for rel in HYBRID_CLOSED_QTI_ROOT_FILES)
+                and qti_vk_hal_src not in bodies, 'Mixed legacy and native hybrid graphics')
+        hw = 'etc/googlebook-security/lib64/hw/'
+        adapter = qti_prefix+'/root/lib64/hw/gralloc.sq2_mesa.so'
+        require(hw+'vulkan.turnip.so' in bodies and adapter in bodies,
+                'Incomplete native hybrid graphics')
+        require(bodies[hw+'vulkan.turnip.so'] != bodies[hw+'vulkan.freedreno.so'],
+                'Turnip cannot be the Vulkan router')
+        if turnip_bytes is None and mesa_runtime_dir is None:
+            turnip_bytes = bodies[hw+'vulkan.turnip.so']
+        if vulkan_router_bytes is None:
+            vulkan_router_bytes = bodies[hw+'vulkan.freedreno.so']
+        if gralloc_adapter_bytes is None:
+            gralloc_adapter_bytes = bodies[adapter]
     require(init.count(HYBRID_KEEP_STAGE_LINE) == 1,
             'Missing qti-system-display-stage in init')
 
@@ -286,7 +307,7 @@ def hybrid_runtime(
         ('libdrm.so', 'etc/googlebook-security/lib64/libdrm.so'),
     )
     mesa_dir = Path(mesa_runtime_dir) if mesa_runtime_dir is not None else DEFAULT_MESA_PERF_DIR
-    use_mesa_perf = mesa_runtime_dir is not None or (
+    use_mesa_perf = mesa_runtime_dir is not None or (legacy and
         bodies['etc/googlebook-security/lib64/libgallium_dri.so'].startswith(b'\x7fELF')
         and all((mesa_dir / src_name).is_file() for src_name, _ in mesa_perf_map)
         and (mesa_dir / 'vulkan.turnip.so').is_file()
@@ -309,17 +330,18 @@ def hybrid_runtime(
         vulkan_policy_bytes = DEFAULT_VULKAN_POLICY_PATH.read_bytes().replace(b'\r\n', b'\n')
 
     removed = []
-    for directory in HYBRID_CLOSED_DIRS:
-        require(directory in bodies, 'Closed graphics payload missing: ' + directory)
-        for name in sorted(n for n in bodies if n == directory or n.startswith(directory + '/')):
+    if legacy:
+        for directory in HYBRID_CLOSED_DIRS:
+            require(directory in bodies, 'Closed graphics payload missing: ' + directory)
+            for name in sorted(n for n in bodies if n == directory or n.startswith(directory + '/')):
+                removed.append(name)
+                bodies.pop(name, None)
+                records.pop(name, None)
+        for name in HYBRID_CLOSED_HELPERS:
+            require(name in bodies, 'Closed graphics helper missing: ' + name)
             removed.append(name)
             bodies.pop(name, None)
             records.pop(name, None)
-    for name in HYBRID_CLOSED_HELPERS:
-        require(name in bodies, 'Closed graphics helper missing: ' + name)
-        removed.append(name)
-        bodies.pop(name, None)
-        records.pop(name, None)
 
     for rel in HYBRID_CLOSED_QTI_ROOT_FILES:
         full_name = f'{qti_prefix}/root/{rel}'
@@ -367,7 +389,7 @@ def hybrid_runtime(
         bodies[sdmcore_key] = sdmcore_bytes
         use_sdm_perf = True
     elif (
-        backlight_payload is None
+        legacy and backlight_payload is None
         and bodies[sdmcore_key].startswith(b'\x7fELF')
         and DEFAULT_SDM_PERF_PATH.is_file()
     ):

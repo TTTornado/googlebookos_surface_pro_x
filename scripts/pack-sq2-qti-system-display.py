@@ -241,6 +241,21 @@ echo QTI_SYSTEM_DISPLAY_STAGED_NORMAL_BINDER_MAPPER5
 """
 
 
+def split_hidl(selected):
+    original_video_rc = selected["etc/sq2-hidl/service.rc"]
+    manager, video = original_video_rc.split(b"\n\nservice sq2-omx ", 1)
+    require(manager.startswith(b"service hwservicemanager /system_ext/bin/hwservicemanager\n"), "Unknown shared HIDL manager declaration")
+    video = b"service sq2-omx " + video
+    require(b"service hwservicemanager" not in video, "Duplicate HIDL manager in video service")
+    hidl_support = {
+        "hwservicemanager": (0o100755, selected["etc/sq2-hidl/hwservicemanager"]),
+        "framework-manifest.xml": (0o100644, selected["etc/sq2-hidl/framework-manifest.xml"]),
+        "original-video.rc": (0o100644, original_video_rc),
+        "video-services.rc": (0o100644, video),
+    }
+    return manager, hidl_support
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ("base", "display-build", "composer-build", "mapper-build", "vulkan-build", "runtime-stage", "android-contract", "codec2-library", "output"):
@@ -256,17 +271,7 @@ def main():
                        (line.split() for line in selected["etc/sq2-hidl/SHA256SUMS"].decode().splitlines()))
     for name in ("hwservicemanager", "framework-manifest.xml", "service.rc"):
         require(digest(selected["etc/sq2-hidl/" + name]) == hidl_hashes[name], "Base HIDL input differs: " + name)
-    original_video_rc = selected["etc/sq2-hidl/service.rc"]
-    manager, video = original_video_rc.split(b"\n\nservice sq2-omx ", 1)
-    require(manager.startswith(b"service hwservicemanager /system_ext/bin/hwservicemanager\n"), "Unknown shared HIDL manager declaration")
-    video = b"service sq2-omx " + video
-    require(b"service hwservicemanager" not in video, "Duplicate HIDL manager in video service")
-    hidl_support = {
-        "hwservicemanager": (0o100755, selected["etc/sq2-hidl/hwservicemanager"]),
-        "framework-manifest.xml": (0o100644, selected["etc/sq2-hidl/framework-manifest.xml"]),
-        "original-video.rc": (0o100644, original_video_rc),
-        "video-services.rc": (0o100644, video),
-    }
+    manager, hidl_support = split_hidl(selected)
     init = selected["init"]
     require(init.count(HOOK) == 1 and NEW_HOOK not in init, "Unexpected HIDL/graphics boot hook")
     require(b"qualcomm-full-start >" in init, "Requires current full Qualcomm base")

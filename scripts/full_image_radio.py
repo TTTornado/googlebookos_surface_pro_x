@@ -68,19 +68,18 @@ def build_radio_overlay(output: Path) -> bytes:
     return output.read_bytes()
 
 
-def build_radio_binary(private: Path | None = None) -> bytes:
+def build_radio_binary(private: Path | None = None, *, out: Path) -> bytes:
     cache = _find_cache()
     binder_lib = _find_binder_lib(private)
     if binder_lib is None:
         raise FileNotFoundError('Missing libbinder_ndk.so for sq2-radio')
-    out = ROOT / 'out/lte-radio-20261103'
     out.mkdir(parents=True, exist_ok=True)
     dst_binder = out / 'libbinder_ndk.so'
     if not dst_binder.exists() or dst_binder.resolve() != binder_lib.resolve():
         shutil.copyfile(binder_lib, dst_binder)
     env = os.environ.copy()
     env['SPX_CACHE_ROOT'] = str(cache)
-    subprocess.run([sys.executable, str(ROOT / 'scripts/build-sq2-radio.py')],
+    subprocess.run([sys.executable, str(ROOT / 'scripts/build-sq2-radio.py'), '--output', out],
                    env=env, check=True)
     data = (out / 'sq2-radio').read_bytes()
     _verify_arm64_elf(data, RADIO_BIN_TARGET)
@@ -114,7 +113,9 @@ def install(records, bodies, new_record, *, private: Path | None = None,
 
     if RADIO_BIN_TARGET in bodies:
         if radio_bin is None and radio_toolchains_available(private):
-            radio_bin = build_radio_binary(private)
+            # Keep generated AIDL and objects out of the ESP and other builds.
+            with tempfile.TemporaryDirectory(prefix='sq2-radio-build-') as tmp:
+                radio_bin = build_radio_binary(private, out=Path(tmp))
         if radio_bin is not None:
             _verify_arm64_elf(radio_bin, RADIO_BIN_TARGET)
             bodies[RADIO_BIN_TARGET] = radio_bin
@@ -131,5 +132,5 @@ if __name__ == '__main__':
     out_dir = args.output_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     apk = build_radio_overlay(out_dir / 'sq2-radio-overlay.apk')
-    radio = build_radio_binary()
+    radio = build_radio_binary(out=out_dir / 'radio-build')
     print(f'RADIO_BUILD_OK apk={len(apk)} bin={len(radio)}')

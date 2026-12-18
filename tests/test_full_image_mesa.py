@@ -382,12 +382,22 @@ class RealBundleMesaSelection(unittest.TestCase):
             self.assertEqual(token, 'sq2.vulkan=mesa')
 
 
-class PrebuiltKernelWithPatches(unittest.TestCase):
-    def test_patches_with_prebuilt_kernel_are_rejected_loudly(self):
+class SourceOnlyKernelCli(unittest.TestCase):
+    def test_reuse_components_with_patches_is_rejected_loudly(self):
         args = __import__('argparse').Namespace(
-            kernel_mode='prebuilt', kernel_patches=ROOT / 'patches/drm-618-a6xx-upstream')
-        with self.assertRaisesRegex(ValueError, 'requires --kernel-mode source'):
+            reuse_components=pathlib.Path('/tmp/reuse.json'),
+            kernel_patches=ROOT / 'patches/drm-618-a6xx-upstream',
+        )
+        with self.assertRaisesRegex(ValueError, 'cannot be combined with new --kernel-patches'):
             fi.build(args, None)
+
+    def test_kernel_mode_flag_is_rejected(self):
+        bad = subprocess.run(
+            [sys.executable, str(ROOT / 'scripts/build.py'), 'full-image',
+             '--kernel-mode', 'prebuilt', '--output', str(ROOT / 'out/should-not-exist-km')],
+            capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn('unrecognized arguments: --kernel-mode', bad.stderr)
 
 
 class FullImageCli(unittest.TestCase):

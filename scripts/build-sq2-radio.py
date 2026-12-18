@@ -5,10 +5,12 @@ import concurrent.futures
 import hashlib
 import os
 from pathlib import Path
+import toolchains
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-CACHE = Path(os.environ.get('SPX_CACHE_ROOT', '/root/.cache'))
+CACHE = Path(os.environ.get('SPX_CACHE_ROOT', toolchains.platform_root()/'platform/toolchains'))
 REVISION = '1a56e38edc2f2f6189ef405ee1edce554e15cbc0'
 PARTS = ('', '.config', '.data', '.modem', '.network', '.sim', '.voice', '.messaging')
 
@@ -28,11 +30,11 @@ def prepare(out):
     api = reference / 'radio/aidl/aidl_api'
     dirs = [api / ('android.hardware.radio' + p) / '3' for p in PARTS]
     dirs += [reference / 'common/aidl/aidl_api/android.hardware.common/2']
-    aidl = CACHE / 'sq2-graphics/sdk/android-15/aidl'
+    aidl = toolchains.aidl()
     generated = out / 'generated'
     stamp = generated / 'revision'
     if stamp.exists() and stamp.read_text() == REVISION:
-        subprocess.run(['python3', str(ROOT / 'scripts/generate-sq2-radio-defaults.py')], check=True)
+        subprocess.run([sys.executable, ROOT / 'scripts/generate-sq2-radio-defaults.py', generated], check=True)
         return generated
     for directory in dirs:
         for src in sorted(directory.rglob('*.aidl')):
@@ -42,18 +44,19 @@ def prepare(out):
                            + ['-I' + str(d) for d in dirs] + [str(src)], check=True, capture_output=True)
     print('Generated', len(list(generated.rglob('*.cpp'))), 'Radio V3 translation units', flush=True)
     stamp.write_text(REVISION)
-    subprocess.run(['python3', str(ROOT / 'scripts/generate-sq2-radio-defaults.py')], check=True)
+    subprocess.run([sys.executable, ROOT / 'scripts/generate-sq2-radio-defaults.py', generated], check=True)
     return generated
 
 
 def build(out, generated):
-    ndk = CACHE / 'sq2-graphics/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64'
+    ndk = toolchains.find_llvm()[0]
     cmd = [str(ndk / 'bin/aarch64-linux-android35-clang++'), '-std=c++17', '-O2', '-fPIC', '-pthread',
-           '-I' + str(generated / 'include'),
+           f'-ffile-prefix-map={out}=/build/radio', f'-ffile-prefix-map={CACHE}=/build/platform',
+           f'-ffile-prefix-map={ROOT}=/src', '-I' + str(generated / 'include'),
            '-I' + str(CACHE / 'sq2-c2-native-reference/libs/binder/ndk/include_platform'),
            '-I' + str(CACHE / 'sq2-c2-native-reference/libs/binder/ndk/include_cpp'),
            '-I' + str(ROOT / 'probe/lte')]
-    objects = out / 'obj'
+    objects = out / 'obj-mapped'
     objects.mkdir(exist_ok=True)
     sources = sorted((generated / 'src').rglob('*.cpp')) + [ROOT / 'probe/lte/sq2-radio.cpp']
     def compile_one(src):
@@ -78,8 +81,9 @@ def build(out, generated):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--prepare-only', action='store_true')
+    parser.add_argument('--output', type=Path, default=ROOT / 'out/lte-radio-20261103')
     args = parser.parse_args()
-    output = ROOT / 'out/lte-radio-20261103'
+    output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     gen = prepare(output)
     if not args.prepare_only:

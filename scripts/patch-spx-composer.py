@@ -8,6 +8,9 @@ already adapted form are accepted; retain all normal/error/ownership branches.
 def patch(data):
     if data[:6]!=b'\x7fELF\x02\x01' or int.from_bytes(data[18:20],'little')!=183:
         raise ValueError('Expected AArch64 QTI composer ELF')
+    if (b'SQ2_SPX_HWC_MULTIDISPLAY_SOURCE_V1\0' in data and
+            b'/drm/card\0' in data and b'mdss_mdp/drm/card' not in data):
+        return data
     entries=[(414820,bytes.fromhex('0ddc40f9bf0108eb'),bytes.fromhex('e803012a51000014')),
              (437144,bytes.fromhex('092140b94b2140b93f010b6b'),bytes.fromhex('7f00046be0179f1a16000014')),
              (158519,b'mdss_mdp/drm/card',b'/drm/card'+b'\0'*8)]

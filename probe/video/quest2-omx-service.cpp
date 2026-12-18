@@ -68,6 +68,16 @@ static bool consumerParameter(const hidl_vec<uint8_t>& input,OMX_PARAM_U32TYPE *
 #else
 static constexpr bool nativeSurfaceCapable=false;
 #endif
+// Keep the exact value returned by getParameter inspectable across compiler layouts.
+struct RendererMode {
+ char tag[24];
+ uint32_t index;
+ uint32_t requiresSwRenderer;
+};
+static_assert(offsetof(RendererMode,index)==24 && sizeof(RendererMode)==32);
+__attribute__((used,retain)) static constexpr RendererMode rendererMode = {
+ "SPX_OMX_RENDERER_MODE_1", OMX_IndexParamVideoAndroidRequiresSwRenderer, nativeSurfaceCapable?0u:1u
+};
 class Quest2Node final : public IOmxNode {
  sp<IOmxNode> base_;
  const Quest2CodecCaps& caps_;
@@ -224,7 +234,7 @@ public:
    memcpy(&p,input.data(),sizeof(p));
    if(p.nSize!=sizeof(p)||p.nPortIndex!=1){cb(Status::BAD_VALUE,{});return {};}
    // Normal builds keep software output; native Surface mode is an explicit isolated candidate.
-   p.nU32=nativeSurfaceCapable?0:1;hidl_vec<uint8_t> result;result.resize(sizeof(p));memcpy(result.data(),&p,sizeof(p));cb(Status::OK,result);return {};
+   p.nU32=rendererMode.requiresSwRenderer;hidl_vec<uint8_t> result;result.resize(sizeof(p));memcpy(result.data(),&p,sizeof(p));cb(Status::OK,result);return {};
   }
   if(index==OMX_IndexParamVideoPortFormat&&input.size()==sizeof(OMX_VIDEO_PARAM_PORTFORMATTYPE)){
    OMX_VIDEO_PARAM_PORTFORMATTYPE p;memcpy(&p,input.data(),sizeof(p));

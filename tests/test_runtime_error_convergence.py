@@ -6,6 +6,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -144,6 +145,29 @@ class RuntimeErrorConvergenceTests(unittest.TestCase):
                 before = (root / 'vendor/etc/init/ec-executor.rc').read_bytes()
                 subprocess.run(shell_cmd, input=fake_mount + script, env=env, text=True, capture_output=True, check=True)
                 self.assertEqual((root / 'vendor/etc/init/ec-executor.rc').read_bytes(), before)
+
+    def test_radio_builds_use_fresh_private_directories(self):
+        radio = full_image_radio
+        builds = []
+
+        def compile_radio(cmd, **kwargs):
+            out = Path(cmd[cmd.index('--output') + 1])
+            self.assertEqual({p.name for p in out.iterdir()}, {'libbinder_ndk.so'})
+            builds.append(out)
+            (out / 'sq2-radio').write_bytes(_fake_arm64_elf())
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(radio, 'radio_toolchains_available', return_value=True), \
+                mock.patch.object(radio, '_find_cache', return_value=Path(tmp)), \
+                mock.patch.object(radio, '_find_binder_lib', return_value=Path(tmp) / 'binder'), \
+                mock.patch.object(radio.subprocess, 'run', side_effect=compile_radio):
+            (Path(tmp) / 'binder').write_bytes(b'fixture')
+            for _ in range(2):
+                bodies = {radio.RADIO_BIN_TARGET: b'old'}
+                radio.install({}, bodies, lambda mode: mode)
+                self.assertEqual(bodies[radio.RADIO_BIN_TARGET], _fake_arm64_elf())
+                self.assertFalse(builds[-1].exists())
+            self.assertEqual(len(set(builds)), 2)
 
     def test_full_image_hygiene_and_radio_installers(self):
         records = {

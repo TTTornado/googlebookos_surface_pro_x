@@ -1,41 +1,22 @@
 #!/usr/bin/env python3
 """Build the Mesa u_gralloc_cros_api -> QTI gralloc adapter (gralloc.sq2_mesa.so)."""
 import argparse
-import os
 from pathlib import Path
-import shutil
+import toolchains
 import struct
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'probe/graphics/quest2-mesa-gralloc-adapter.c'
-DEFAULT_NDK_CC = Path(
-    '/mnt/spx-workspace/toolchains/sq2-graphics/android-ndk-r28c/toolchains/llvm/prebuilt/'
-    'linux-x86_64/bin/aarch64-linux-android35-clang'
-)
-FALLBACK_NDK_CC = Path(
-    '/root/.cache/sq2-graphics/android-ndk-r28c/toolchains/llvm/prebuilt/'
-    'linux-x86_64/bin/aarch64-linux-android35-clang'
-)
 ALLOWED_NEEDED = {'liblog.so', 'libdl.so', 'libc.so'}
 
 
 def find_android_cc(explicit=None):
     """Return the Android NDK AArch64 clang binary path."""
-    candidates = []
-    if explicit is not None:
-        candidates.append(Path(explicit))
-    env_cc = os.environ.get('SQ2_ANDROID_CC')
-    if env_cc:
-        candidates.append(Path(env_cc))
-    which_cc = shutil.which('aarch64-linux-android35-clang')
-    if which_cc:
-        candidates.append(Path(which_cc))
-    candidates.extend([DEFAULT_NDK_CC, FALLBACK_NDK_CC])
-    for candidate in candidates:
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return candidate
+    candidate = Path(explicit) if explicit else toolchains.android_cc()
+    if toolchains.executable(candidate):
+        return candidate
     raise FileNotFoundError(
         'Android NDK aarch64-linux-android35-clang not found; set SQ2_ANDROID_CC or --cc'
     )

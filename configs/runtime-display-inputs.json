@@ -1,0 +1,22 @@
+{
+  "mica-files/vendor_a": {
+    "etc/init/hwc3-drm.rc": "4dc24ee1cd109644dbebcc0e4b4ef60bee2dda2c9f21ca38bbfc4a5de085a0a9",
+    "etc/init/vendor.qti.hardware.display.allocator-service.rc": "5f1d3dbdd7c2ca4ffbcdfd54883f5d6f1b98fe0eed6f0f0c84f67644da828f78",
+    "etc/selinux/vendor_file_contexts": "bd781f8b370b87522b0c5bdb4489b87a423ba0c5088a8e0de5fdb5063a50e874",
+    "etc/selinux/vendor_hwservice_contexts": "383cf1a5505752567f5778a6e909089d6aedeab80436b51b48e87d16314c43cd",
+    "etc/selinux/vendor_service_contexts": "6888aaf07735e421e4c83de7c6ebefc2842d41d2655a9dd8af4d0f23e406ed0f",
+    "etc/vintf/manifest/hwc3-drm.xml": "1eec97669217d852e61f9bb04b933332ed543205a36af70d537540c6abf35b06",
+    "etc/vintf/manifest/mapper.qti.xml": "d10d32970d065e0dcc5e1ec47b900a9d18bfca5a73e7271255abd82f4f4666ba",
+    "etc/vintf/manifest/vendor.qti.hardware.display.allocator-service.xml": "3843dc790ca3ac6992a7c98a37a6eeaecfdc15d55147f34bd1540bffda0e1f2a",
+    "lib64/libqcodec2_utils.so": "b1a2929ab27713d3effde4e8307dc85dd2a0de10de1bfc275f0527be8fe1c8f7"
+  },
+  "quest2/reference/vendor/lib64": {
+    "android.hardware.graphics.composer@2.1.so": "03da3f03f5dfbf7fffe9de31e197ed4082793249ae548def41b4e880a1d2d735",
+    "android.hardware.graphics.composer@2.2.so": "635f36862757fe36133df4918aa8c5386921e831f4905c8b91ab27e318dfe7f3",
+    "android.hardware.graphics.composer@2.3.so": "d5fdc701823b245f88c46e0df2b18e2640bc7960a247c77546e37cb3225bfdde",
+    "android.hardware.graphics.composer@2.4.so": "4eccb0203ff0d27938874bd08248fd26adbc858090a4ecd74fff6d154c03ec21",
+    "libdisplayconfig.qti.so": "b4ed8d16a189e20356337a1c88ad18ae9a624eae05e6dc25e3ce5cc69351223b",
+    "vendor.display.config@2.0.so": "3a4ba358357ac45acda22fae17f10a9203052087b10a21ea1011b0f68f97c419",
+    "vendor.qti.hardware.display.composer@3.0.so": "c8cbf9a0730dc293ea396866a8b1ea1a964c22959ebbd13c9ea61fe7976593e1"
+  }
+}

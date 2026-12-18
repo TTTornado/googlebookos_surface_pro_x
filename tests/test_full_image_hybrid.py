@@ -511,6 +511,38 @@ class HybridGraphicsTest(unittest.TestCase):
         self.assertEqual(data[:6], b'\x7fELF\x02\x01')
         self.assertEqual(struct.unpack_from('<H', data, 18)[0], 183)
 
+    def test_native_hybrid_without_closed_stage(self):
+        records, bodies = build_hybrid_fixture_tree()
+        bodies['init'] = bodies['init'].replace(full_image.HYBRID_STAGE_LINE, b'')
+        with self.assertRaisesRegex(ValueError, 'Mixed legacy'):
+            full_image.hybrid_runtime(records, bodies)
+        root = 'etc/sq2-qti-system/root/'
+        for name in list(bodies):
+            if (name in full_image.HYBRID_CLOSED_HELPERS
+                    or any(name == d or name.startswith(d+'/') for d in full_image.HYBRID_CLOSED_DIRS)
+                    or name.removeprefix(root) in full_image.HYBRID_CLOSED_QTI_ROOT_FILES):
+                del records[name], bodies[name]
+        hw = 'etc/googlebook-security/lib64/hw/'
+        for name, value in ((root+'lib64/hw/vulkan.qti.so', bodies.pop(root+'lib64/hw/vulkan.freedreno.so')),
+                            (root+'lib64/hw/gralloc.sq2_mesa.so', b'adapter'),
+                            (hw+'vulkan.freedreno.so', b'router'),
+                            (hw+'vulkan.turnip.so', b'turnip')):
+            bodies[name] = value
+            records[name] = full_image.new_record(0o100644)
+        del records[root+'lib64/hw/vulkan.freedreno.so']
+        report = full_image.hybrid_runtime(records, bodies, layout_payload={
+            'lib64/libgrallocutils.so': b'layout',
+            'lib64/sq2-qti-display/libgrallocutils.so': b'layout',
+            'lib64/libsq2_grallocutils_vendor.so': b'vendor',
+        }, backlight_payload={
+            'lib64/sq2-qti-display/libsdmcore.so': b'core',
+            'lib64/sq2-qti-display/libsq2_sdm_backlight.so': b'light',
+        })
+        self.assertEqual(report['removed_count'], 0)
+        self.assertEqual(bodies[hw+'vulkan.turnip.so'], b'turnip')
+        self.assertEqual(bodies[hw+'vulkan.freedreno.so'], b'router')
+        self.assertEqual(bodies['init'].count(full_image.HYBRID_KEEP_STAGE_LINE), 1)
+
     def test_hybrid_runtime_fixture_and_omx_gate(self):
         records, bodies = build_hybrid_fixture_tree()
         fake_adapter = make_aarch64_elf(b'ADAPTER')
@@ -655,6 +687,9 @@ class HybridGraphicsTest(unittest.TestCase):
             name: b'' if rec[1][1] & 0o170000 == 0o040000 else (runtime_dir / 'files' / name).read_bytes()
             for name, rec in records.items()
         }
+        from spx_super_delta import adapt_vendor_build_prop
+        vendor_prop = ROOT/'private/build-inputs/mica/android/vendor_build.prop'
+        bodies['etc/googlebook-security/build.prop'] = adapt_vendor_build_prop(vendor_prop.read_bytes())
         reuse_manifest = os.environ.get('SQ2_REUSE_COMPONENTS')
         if reuse_manifest:
             from full_image_reuse import load

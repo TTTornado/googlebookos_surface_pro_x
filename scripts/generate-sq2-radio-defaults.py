@@ -53,5 +53,9 @@ def generate(directory, destination):
 
 
 if __name__ == '__main__':
-    root = Path(__file__).resolve().parents[1] / 'out/lte-radio-20261103/generated'
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('root', type=Path, nargs='?',
+                        default=Path(__file__).resolve().parents[1] / 'out/lte-radio-20261103/generated')
+    root = parser.parse_args().root
     generate(root / 'include', root / 'include/sq2-radio-defaults.h')
