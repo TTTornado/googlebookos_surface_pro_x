@@ -44,8 +44,8 @@ class DiskImage(unittest.TestCase):
         def arc(e):
             return gzip.compress(b''.join(c.entry(n,b,m) for n,(m,b) in e.items())+c.entry('TRAILER!!!',b'',0),mtime=0)
         init=(b'#!/bin/sh\nsq2-loop-slice "${ssd_part}3" "$offset" "$bytes"\n'
-              b'echo " androidboot.serialno=SQ2TEST"\n'+d.HOOK+d.ANCHOR)
-        before={'init':(0o100755,init),'bin/apply-single-user':(0o100755,b'user0'),
+              b'echo " androidboot.serialno=SQ2TEST"\n'+d.ANCHOR)
+        before={'init':(0o100755,init),
                 'bin/prepare-native-ssd':(0o100755,b'old'),
                 'etc/sq2-ssd-layout':(0o100644,b'old'),
                 'etc/sq2-ssd-partitions':(0o100644,b'old'),
@@ -56,11 +56,9 @@ class DiskImage(unittest.TestCase):
         after=c.entries(gzip.decompress(payload))
         self.assertTrue(payload.endswith(identity))
         self.assertTrue(payload.startswith(base[:-len(identity)]))
-        self.assertEqual(after['bin/apply-single-user'],before['bin/apply-single-user'])
         self.assertEqual(after['lib/firmware/keep'],before['lib/firmware/keep'])
         self.assertNotIn(b'SQ2TEST',after['init'][1])
         self.assertIn(b'/dev/block/by-name/super',after['init'][1])
-        self.assertLess(after['init'][1].index(d.HOOK),after['init'][1].index(d.ANCHOR))
         self.assertEqual(set(c.entries(gzip.decompress(delta))),set(audit['changed']))
 
     def test_rescue_efi_patches_only_unsigned_path_and_options(self):
@@ -172,11 +170,14 @@ sleep() { return 0; }
         captured = {}
         def fake_full(args, _compile):
             captured['minimal'] = args.minimal_partitions
-            return {'ok': True}
-        with mock.patch('full_image.build', side_effect=fake_full):
-            entry.main(['--output', '/tmp/unused-default-check'])
+            args.output.mkdir()
+            return {'source_commit': 'fixture'}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ), \
+                mock.patch('full_image.build', side_effect=fake_full), mock.patch('doctor.tools', return_value=[]):
+            entry.main(['--output', tmp+'/default'])
             self.assertTrue(captured['minimal'])
-            entry.main(['--output', '/tmp/unused-legacy-check', '--preserve-template-layout'])
+            self.assertTrue((Path(tmp)/'default/BUILD-ENVIRONMENT.json').is_file())
+            entry.main(['--output', tmp+'/legacy', '--preserve-template-layout', '--template', tmp+'/template.img'])
             self.assertFalse(captured['minimal'])
 
 
@@ -214,10 +215,9 @@ sleep() { return 0; }
 
             # Verify storage_payload updates etc/spx-ota-info with SPX_OTA_SUPER_SHA256.
             cpio = d.cpio_module()
-            init = (b'#!/bin/sh\nsq2-loop-slice "${ssd_part}3" "$offset" "$bytes"\n' + d.HOOK + d.ANCHOR)
+            init = (b'#!/bin/sh\nsq2-loop-slice "${ssd_part}3" "$offset" "$bytes"\n' + d.ANCHOR)
             entries = {
                 'init': (0o100755, init),
-                'bin/apply-single-user': (0o100755, b'user0'),
                 'bin/prepare-native-ssd': (0o100755, b'old'),
                 'etc/sq2-ssd-layout': (0o100644, b'old'),
                 'etc/sq2-ssd-partitions': (0o100644, b'old'),

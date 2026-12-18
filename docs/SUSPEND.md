@@ -13,7 +13,7 @@
 
 ## Build Integration
 
-`build.py full` defaults to `--kernel-mode source`, invoking `full_image_video.ensure_venus_source_hooks()` on the external Venus build copy to apply patches and compile without modifying original input sources.
+`build.py full-image` compiles from kernel source, invoking `full_image_video.ensure_venus_source_hooks()` on the external Venus build copy to apply patches and compile without modifying original input sources.
 
 Android JARs are not committed to Git and must be supplied from the same Android system image:
 
@@ -23,7 +23,5 @@ python3 scripts/full_image_suspend.py \
   --output /ABS/PRIVATE/build-inputs/suspend
 python3 scripts/build.py full --private-root /ABS/PRIVATE/build-inputs --output /ABS/OUTPUT
 ```
-
-With `--kernel-mode prebuilt`, a patched module matching the selected `Image` must be supplied via `--venus-core ... --image ...`; the manifest binds both SHA256 hashes and errors on missing or mismatched inputs.
 
 The first-boot helper performs a one-time migration (`screen_off_timeout=2147483647 → 60000`, `stay_on_while_plugged_in=15 → 0`) and writes a completion marker so existing user settings are not reset again.

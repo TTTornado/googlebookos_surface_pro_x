@@ -1,14 +1,13 @@
 """Default s2idle fix: build-time DEX patch and matched Venus module installation.
 
 Android/private binaries stay outside Git. Source builds use freshly compiled
-Venus; prebuilt builds require an explicitly Image-bound fixed module input.
-No boot-time experiment, tracing, test mode or wakelock bypass is installed.
+Venus from the active kernel build. No boot-time experiment, tracing, test
+mode or wakelock bypass is installed.
 """
 from pathlib import Path
 import argparse
 import hashlib
 import importlib.util
-import json
 import shutil
 import tempfile
 
@@ -46,18 +45,12 @@ def load(inputs, image, compiled=None, desktop_services_jar=None):
         output = Path(tmp)/'desktop-services.jar'
         dex_tool().patch(jar_src, output)
         jar = output.read_bytes()
-    if compiled is not None:
-        candidates = list((Path(compiled)/'modules-stage/lib/modules').rglob('venus-core.ko'))
-        if len(candidates) != 1:
-            raise ValueError('One freshly compiled Venus core is required')
-        module = candidates[0].read_bytes()
-    else:
-        manifest = json.loads((inputs/'prebuilt.json').read_text())
-        if manifest['kernel_image_sha256'] != sha(Path(image).read_bytes()):
-            raise ValueError('Prebuilt sleep module is not paired with this Image; use source build')
-        module = (inputs/'venus-core.ko').read_bytes()
-        if manifest['module_sha256'] != sha(module):
-            raise ValueError('Prebuilt sleep module checksum mismatch')
+    if compiled is None:
+        raise ValueError('Source-compiled kernel output is required for suspend Venus module')
+    candidates = list((Path(compiled)/'modules-stage/lib/modules').rglob('venus-core.ko'))
+    if len(candidates) != 1:
+        raise ValueError('One freshly compiled Venus core is required')
+    module = candidates[0].read_bytes()
     validate_module(module)
     return {'jar': jar, 'module': module}
 
@@ -92,22 +85,11 @@ def main():
     p = argparse.ArgumentParser(description='Stage reusable private sleep inputs (never deploys)')
     p.add_argument('--desktop-services', type=Path, required=True,
                    help='Original desktop-services.jar from the Android system image')
-    p.add_argument('--venus-core', type=Path, help='Optional already-fixed prebuilt module')
-    p.add_argument('--image', type=Path, help='Exact paired kernel Image for --venus-core')
     p.add_argument('--output', type=Path, required=True)
     a = p.parse_args()
-    if bool(a.venus_core) != bool(a.image):
-        p.error('--venus-core and --image must be supplied together')
     dex_tool().inspect(a.desktop_services)
-    if a.venus_core:
-        validate_module(a.venus_core.read_bytes())
     a.output.mkdir(parents=True, exist_ok=False)
     shutil.copyfile(a.desktop_services, a.output/'desktop-services.jar')
-    if a.venus_core:
-        shutil.copyfile(a.venus_core, a.output/'venus-core.ko')
-        (a.output/'prebuilt.json').write_text(json.dumps({
-            'kernel_image_sha256': sha(a.image.read_bytes()),
-            'module_sha256': sha(a.venus_core.read_bytes())}, indent=2)+'\n')
 
 
 if __name__ == '__main__':

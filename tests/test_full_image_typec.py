@@ -322,8 +322,9 @@ class TypeC(unittest.TestCase):
 
     def test_real_dtb_graph_if_available(self):
         import libfdt
-        p=ROOT/'out/typec-dp-20261116/BOOT_BASELINE.dtb'
-        if not p.exists():self.skipTest('optional private live DT input')
+        override = os.environ.get('SPX_TYPEC_TEST_DTB')
+        p = Path(override) if override else ROOT/'out/typec-dp-20261116/BOOT_BASELINE.dtb'
+        if not override and not p.exists():self.skipTest('optional private live DT input')
         old=p.read_bytes();new=t.prepare_dtb(old);self.assertEqual(t.prepare_dtb(new),new)
         f=libfdt.Fdt(new);base=libfdt.Fdt(old)
         expected_freqs=struct.pack('>4Q',1620000000,2700000000,5400000000,8100000000)
@@ -348,8 +349,8 @@ class TypeC(unittest.TestCase):
 
     def test_settings_apk_localized_en_and_zh(self):
         sdk=t._find_sdk()
-        aapt2=sdk/'android-15/aapt2'
-        platform=sdk/'android-35/android.jar'
+        platform, tools = t.toolchains.sdk_paths(sdk)
+        aapt2 = tools/'aapt2'
         if not (aapt2.is_file() and platform.is_file()):
             self.skipTest('Android SDK unavailable')
         with tempfile.TemporaryDirectory(prefix='spx-display-settings-apk-') as td:

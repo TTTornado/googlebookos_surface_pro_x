@@ -50,14 +50,20 @@ Camera config template: `configs/camera-build.example.json`; fields and ABI requ
 
 ## 4. Execution Entrypoints
 
-Prepare `private/camera-build.json`, `kernel_source`/`kernel_build` matching 6.18, and platform dependencies:
+After normalizing Microsoft recovery assets and preparing the base inputs, select a fresh Linux output directory. Omit download flags for cached inputs.
 
 ```sh
-python3 scripts/build-spx-camera-bundle.py --inputs private/camera-build.json --output out/camera-from-source
-python3 scripts/build.py --camera-inputs out/camera-from-source/camera --sensor-inputs private/build-inputs/sensors --output FRESH_LINUX_OUTPUT --jobs 8
+python3 scripts/build.py prepare-platform --download
+python3 scripts/build.py prepare-camera --download
+python3 scripts/build.py prepare-venus --profile 00079
+python3 scripts/build.py prepare-sensors --download
+python3 scripts/build.py prepare-firmware
+python3 scripts/build.py prepare-efi --el2-inputs private/el2
+python3 scripts/build.py doctor --inputs
+python3 scripts/build.py full-image --output FRESH_LINUX_OUTPUT --jobs 8
 ```
 
-Generate the sensor bundle first with `build-spx-sensor-bundle.py`. `output` must be a fresh directory on a Linux filesystem.
+[prepare-runtime](DEPENDENCIES.md#prepare-runtime) builds the components. Run `python3 scripts/build.py prepare-runtime --publish` with the same `--work` to verify and stage full-image inputs. Move any different existing version to a backup location first.
 
 To reuse completed components, generate an explicit hash manifest with `full_image_reuse.py`, then run:
 

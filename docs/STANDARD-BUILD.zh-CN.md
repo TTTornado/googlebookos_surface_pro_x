@@ -50,14 +50,20 @@ Venus 休眠握手模块 + desktop-services.jar 补丁 + 一次性休眠设置�
 
 ## 4. 执行入口
 
-准备 `private/camera-build.json`、与 6.18 匹配的 kernel_source/kernel_build 及平台依赖：
+完成微软恢复包整理和基础输入准备后，在 Linux 文件系统上指定全新输出目录。已有缓存时省略下载参数。
 
 ```sh
-python3 scripts/build-spx-camera-bundle.py --inputs private/camera-build.json --output out/camera-from-source
-python3 scripts/build.py --camera-inputs out/camera-from-source/camera --sensor-inputs private/build-inputs/sensors --output FRESH_LINUX_OUTPUT --jobs 8
+python3 scripts/build.py prepare-platform --download
+python3 scripts/build.py prepare-camera --download
+python3 scripts/build.py prepare-venus --profile 00079
+python3 scripts/build.py prepare-sensors --download
+python3 scripts/build.py prepare-firmware
+python3 scripts/build.py prepare-efi --el2-inputs private/el2
+python3 scripts/build.py doctor --inputs
+python3 scripts/build.py full-image --output FRESH_LINUX_OUTPUT --jobs 8
 ```
 
-传感器包先用 `build-spx-sensor-bundle.py` 生成。`output` 须为 Linux 文件系统上的全新目录。
+[prepare-runtime](DEPENDENCIES.zh-CN.md#prepare-runtime) 编译完成后，用相同的 `--work` 执行 `python3 scripts/build.py prepare-runtime --publish`，核验并生成整包输入。已有不同版本时请先备份移出目标目录。
 
 复用已完成组件时，先用 `full_image_reuse.py` 生成显式哈希清单，再执行：
 

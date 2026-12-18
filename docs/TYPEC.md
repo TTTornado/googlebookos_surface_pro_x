@@ -41,12 +41,12 @@ Switch from **Advanced Settings → Debugging → Lower USB-C Mode**, or run in 
 python3 scripts/full_image_typec.py --services ORIGINAL_SERVICES_JAR --output PRIVATE_ROOT/typec
 ```
 
-Source builds require only `ORIGINAL_SERVICES_JAR`; explicit prebuilt builds also pass `--modules MATCHED_MODULE_DIR --image EXACT_IMAGE`. Use a fresh output directory to avoid mixing inputs.
+Source builds require only `ORIGINAL_SERVICES_JAR`. Use a fresh output directory to avoid mixing inputs.
 
 Build flow:
 
 1. Prepare `system/framework/services.jar` into `PRIVATE_ROOT/typec/services.jar`, patching the two `InputManager` initial `UNKNOWN SW_LID` notifications via `baksmali`/`smali` and `zipalign`.
-2. In source/reuse mode, `build-spx-typec.py` obtains `source`/`KOUT`/`cross` from the kernel build audit, applies the QMP lifecycle patch, and recompiles the five modules; prebuilt mode reads `typec/prebuilt.json`.
+2. In source/reuse mode, `build-spx-typec.py` obtains `source`/`KOUT`/`cross` from the kernel build audit, applies the QMP lifecycle patch, and recompiles the five modules.
 3. Compile and install the Settings tile from `probe/typec/settings-tile` using Android SDK (`SQ2_ANDROID_SDK`), Java, `baksmali`, `smali`, `zipalign`, and a local signing key (`SQ2_TYPEC_KEYSTORE`).
 4. `patch-spx-composer.py` adapts mode groups and DRM hotplug filtering in the QTI composer for known ELF layouts (equivalent source patch: `patches/spx-hwc-multidisplay.patch`).
 5. Derive board DTs with dual DP/PHY graphs and lower-port OTG while preserving internal display, reserved memory, and firmware.

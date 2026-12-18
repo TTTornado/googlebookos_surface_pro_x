@@ -41,12 +41,12 @@ adb -s SERIAL shell
 python3 scripts/full_image_typec.py --services ORIGINAL_SERVICES_JAR --output PRIVATE_ROOT/typec
 ```
 
-源码构建仅需 `ORIGINAL_SERVICES_JAR`；显式 prebuilt 构建额外指定 `--modules MATCHED_MODULE_DIR --image EXACT_IMAGE`。请使用新输出目录，避免覆盖或混用输入。
+源码构建仅需 `ORIGINAL_SERVICES_JAR`。请使用新输出目录，避免覆盖或混用输入。
 
 构建流程：
 
 1. 将 `system/framework/services.jar` 准备到 `PRIVATE_ROOT/typec/services.jar`，通过 `baksmali`/`smali` 与 `zipalign` 修补 `InputManager` 两处首次 `UNKNOWN SW_LID` 通知。
-2. 源码/复用模式下，`build-spx-typec.py` 从内核构建审计获取 `source`/`KOUT`/`cross`，应用 QMP 生命周期补丁并重编五个模块；prebuilt 模式读取 `typec/prebuilt.json`。
+2. 源码/复用模式下，`build-spx-typec.py` 从内核构建审计获取 `source`/`KOUT`/`cross`，应用 QMP 生命周期补丁并重编五个模块。
 3. 从 `probe/typec/settings-tile` 编译安装 Settings 入口，需配置 Android SDK（`SQ2_ANDROID_SDK`）、Java、`baksmali`、`smali`、`zipalign` 与本地签名密钥（`SQ2_TYPEC_KEYSTORE`）。
 4. `patch-spx-composer.py` 对已知 ELF 布局的 QTI composer 适配模式组与 DRM 热插拔过滤（等价源码补丁见 `patches/spx-hwc-multidisplay.patch`）。
 5. 从板级 DT 派生两路 DP/PHY 图与下口 OTG，同时保留内屏、保留内存与固件配置。

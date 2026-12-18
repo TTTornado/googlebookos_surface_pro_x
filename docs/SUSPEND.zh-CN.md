@@ -13,7 +13,7 @@
 
 ## 构建接入
 
-`build.py full` 默认 `--kernel-mode source`，在 external Venus 构建副本上调用 `full_image_video.ensure_venus_source_hooks()` 应用补丁并编译，不修改原始输入源码。
+`build.py full-image` 从内核源码编译，在 external Venus 构建副本上调用 `full_image_video.ensure_venus_source_hooks()` 应用补丁并编译，不修改原始输入源码。
 
 Android JAR 不进 Git，需由同一 Android system 镜像提供：
 
@@ -23,7 +23,5 @@ python3 scripts/full_image_suspend.py \
   --output /ABS/PRIVATE/build-inputs/suspend
 python3 scripts/build.py full --private-root /ABS/PRIVATE/build-inputs --output /ABS/OUTPUT
 ```
-
-使用 `--kernel-mode prebuilt` 时必须通过 `--venus-core ... --image ...` 提供与所选 `Image` 匹配的修复模块；manifest 绑定两者 SHA256，缺失或不匹配时报错。
 
 首次启动 helper 执行一次性迁移：`screen_off_timeout=2147483647 → 60000`、`stay_on_while_plugged_in=15 → 0`，写入完成标记后不重复重置已有用户设置。

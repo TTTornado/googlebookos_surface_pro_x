@@ -1,9 +1,10 @@
 """Default two-port DP, native Settings tile and automatic lower-port USB-C switching.
 
-Only shared platform inputs are loaded. Fresh kernels rebuild all five modules;
-prebuilt modules require exact Image pairing. No identity/authorization is copied.
+Only shared platform inputs are loaded. Fresh kernels rebuild all five modules.
+No identity/authorization is copied.
 """
 from pathlib import Path
+import toolchains
 import hashlib, json, os, shutil, struct, subprocess, sys, tempfile, zipfile
 from disk_image import module, require
 ROOT=Path(__file__).resolve().parents[1]
@@ -33,16 +34,12 @@ def build_lower_usb_watch(output=None):
 
 
 def _find_sdk():
-    env_sdk=os.environ.get('SQ2_ANDROID_SDK')
-    if env_sdk:return Path(env_sdk)
-    for cand in (Path('/mnt/spx-workspace/toolchains/sq2-graphics/sdk'),Path('/root/.cache/sq2-graphics/sdk')):
-        if (cand/'android-35/android.jar').is_file() and (cand/'android-15/aapt2').is_file():return cand
-    return Path('/root/.cache/sq2-graphics/sdk')
+    return toolchains.find_sdk()[0]
 
 
 def settings_apk(output):
     sdk=_find_sdk()
-    tools=sdk/'android-15';platform=sdk/'android-35/android.jar'
+    platform, tools = toolchains.sdk_paths(sdk)
     output=Path(output);output.parent.mkdir(parents=True,exist_ok=True)
     # Local signing key is build identity, not a device authorization/key input.
     key=Path(os.environ.get('SQ2_TYPEC_KEYSTORE',str(ROOT/'private/touch-calibration/signing.keystore')))
@@ -71,30 +68,25 @@ def load(inputs, image, output, compiled=None, services_jar=None):
     inputs,image,output=Path(inputs),Path(image),Path(output)
     output.mkdir(parents=True,exist_ok=False)
     sdk=_find_sdk()
-    env=dict(os.environ,PATH=str(sdk/'android-15')+os.pathsep+os.environ['PATH'])
+    env=dict(os.environ,PATH=str(toolchains.sdk_paths(sdk)[1])+os.pathsep+os.environ['PATH'])
     jar_src = Path(services_jar) if services_jar is not None else (inputs/'services.jar')
     subprocess.run([sys.executable,str(ROOT/'scripts/patch-spx-unknown-lid.py'),str(jar_src),str(output/'services.jar')],check=True,env=env)
-    if compiled:
-        compiled=Path(compiled)
-        audit=json.loads((compiled/'build-audit.json').read_text())
-        candidates=[]
-        for row in audit['commands']:
-            cmd=row['command']
-            if cmd and cmd[0]=='make' and '-C' in cmd and any(t.startswith('O=') for t in cmd):
-                source=Path(cmd[cmd.index('-C')+1]);kout=Path(next(t[2:] for t in cmd if t.startswith('O=')))
-                cross=next((t.split('=',1)[1] for t in cmd if t.startswith('CROSS_COMPILE=')),'aarch64-linux-gnu-')
-                candidates.append((source,kout,cross))
-        require(candidates,'Matching source/KOUT absent from completed kernel audit')
-        source,kout,cross=candidates[0]
-        require(all(c==candidates[0] for c in candidates),'Ambiguous kernel build trees')
-        from kernel_baseline import digest
-        require(digest(kout/'arch/arm64/boot/Image')==digest(image),'Type-C KOUT not paired with actual Image')
-        files=module('typec_builder','build-spx-typec.py').build(source,kout,output/'modules',cross)
-    else:
-        info=json.loads((inputs/'prebuilt.json').read_text())
-        require(info['kernel_image_sha256']==sha(image.read_bytes()),'Type-C prebuilt modules require exact Image pairing')
-        files={n+'.ko':(inputs/(n+'.ko')).read_bytes() for n in NAMES}
-        require(all(sha(b)==info['sha256'][n] for n,b in files.items()),'Type-C module integrity mismatch')
+    require(compiled is not None, 'Source-compiled kernel output is required for Type-C modules')
+    compiled=Path(compiled)
+    audit=json.loads((compiled/'build-audit.json').read_text())
+    candidates=[]
+    for row in audit['commands']:
+        cmd=row['command']
+        if cmd and cmd[0]=='make' and '-C' in cmd and any(t.startswith('O=') for t in cmd):
+            source=Path(cmd[cmd.index('-C')+1]);kout=Path(next(t[2:] for t in cmd if t.startswith('O=')))
+            cross=next((t.split('=',1)[1] for t in cmd if t.startswith('CROSS_COMPILE=')),'aarch64-linux-gnu-')
+            candidates.append((source,kout,cross))
+    require(candidates,'Matching source/KOUT absent from completed kernel audit')
+    source,kout,cross=candidates[0]
+    require(all(c==candidates[0] for c in candidates),'Ambiguous kernel build trees')
+    from kernel_baseline import digest
+    require(digest(kout/'arch/arm64/boot/Image')==digest(image),'Type-C KOUT not paired with actual Image')
+    files=module('typec_builder','build-spx-typec.py').build(source,kout,output/'modules',cross)
     from kernel_baseline import policy
     for name,data in files.items():
         require(data[:6]==b'\x7fELF\x02\x01' and int.from_bytes(data[18:20],'little')==183,
@@ -203,17 +195,7 @@ if __name__=='__main__':
     import argparse
     p=argparse.ArgumentParser(description='Prepare shared Type-C build inputs; never deploys')
     p.add_argument('--services',type=Path,required=True)
-    p.add_argument('--modules',type=Path,help='Optional explicit image-paired module directory')
-    p.add_argument('--image',type=Path,help='Exact Image paired with --modules')
     p.add_argument('--output',type=Path,required=True)
     a=p.parse_args()
-    if bool(a.modules)!=bool(a.image):p.error('--modules and --image must be supplied together')
     with zipfile.ZipFile(a.services) as z:require('classes2.dex' in z.namelist(),'Missing services DEX')
     a.output.mkdir(parents=True,exist_ok=False);shutil.copy2(a.services,a.output/'services.jar')
-    if a.modules:
-        info={'kernel_image_sha256':sha(a.image.read_bytes()),'sha256':{}}
-        for n in NAMES:
-            data=(a.modules/(n+'.ko')).read_bytes()
-            require(data[:6]==b'\x7fELF\x02\x01' and int.from_bytes(data[18:20],'little')==183,'Expected ARM64 module')
-            shutil.copy2(a.modules/(n+'.ko'),a.output/(n+'.ko'));info['sha256'][n+'.ko']=sha(data)
-        (a.output/'prebuilt.json').write_text(json.dumps(info,indent=2)+'\n')

@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
-"""Unified Linux 6.18 LTS entry, including original-template full-image builds.
+"""Unified Linux 6.18 LTS entry for clean stock Googlebook OS full-image builds.
 
 full-image is the default operation and hybrid is its only graphics selection.
-It combines Mesa GLES/Turnip with QTI gralloc/mapper5/HWC, camera, sensors and
-current touch support. The shared SQ1/SQ2 6.18 image removes inherited personal
-credentials and skips Android first setup by default.
-
-package is an exact private baseline copy, NOT a source compilation or disk
-image. compile produces unvalidated source-build artifacts; it never splices a
-new Image into an existing initramfs. single-user creates a separate fresh-data
-initramfs candidate, not a migration. No command deploys, reboots or writes disks.
+It combines Mesa GLES/Turnip with QTI gralloc/mapper5/HWC, camera, sensors,
+stock HSUM multi-user setup, and ext4 FBE v2. KernelSU and custom wallpaper are
+opt-in extensions. package is an exact private baseline copy, NOT a source
+compilation or disk image. compile produces unvalidated source-build artifacts;
+stock-user converts public release initramfs archives to clean stock defaults.
+No command deploys, reboots or writes disks.
 """
 import argparse
 import json
@@ -293,8 +291,9 @@ def build_parser():
     install.add_argument('--private-root', type=Path, default=DEFAULT_PRIVATE)
     full = commands.add_parser('full-image', help='build a clean stock Googlebook OS whole disk from source kernel')
     full.add_argument('--private-root', type=Path, default=DEFAULT_PRIVATE)
-    full.add_argument('--template', type=Path, help='default: PRIVATE_ROOT/template.img; size/layout are retained exactly')
-    full.add_argument('--kernel-mode', choices=('source','prebuilt'), default='source')
+    full.add_argument('--android-sdk', type=Path)
+    full.add_argument('--android-ndk', type=Path)
+    full.add_argument('--template', type=Path, help='explicit legacy disk template instead of prepared public Mica slices')
     full.add_argument('--reuse-components', type=Path,
                       help='explicit hash-checked completed kernel/camera/sensors/Mesa/glue manifest; assemble without recompiling them')
     full.add_argument('--graphics', choices=('hybrid',), default='hybrid',
@@ -322,9 +321,6 @@ def build_parser():
     full.add_argument('--without-hall-lid', action='store_true',
                       help='disable TLMM GPIO 121 hardware Hall SW_LID switch in DTB')
     full.set_defaults(without_hall_lid=False)
-    full.add_argument('--enable-hall-lid', action='store_true',
-                      help='enable TLMM GPIO 121 Hall SW_LID switch even in prebuilt kernel mode')
-    full.set_defaults(enable_hall_lid=False)
     full.add_argument('--kernel-patches', type=Path,
                       help='apply every *.patch in this directory to the extracted kernel source (and external/edp-618) before compile; mesa and hybrid default to patches/drm-618-a6xx-upstream')
     full.add_argument('--esp-only', action='store_true',

@@ -1,4 +1,4 @@
-"""Original-template full image, standalone private inputs, paired source kernel.
+"""Full image from prepared Android slices, standalone inputs and paired kernel.
 
 Import is a one-time conversion of private runtime dependencies, not a build-time
 parent-package dependency. Full builds never deploy or open block devices.
@@ -1081,6 +1081,9 @@ def assemble_runtime(private, output, compiled=None, graphics='hybrid', camera=N
     for name, body in (runtime_replacements or {}).items():
         require(name in bodies, 'Unknown runtime replacement: '+name)
         bodies[name] = body
+    if venus_data is not None:
+        from venus_firmware import bind_runtime
+        bind_runtime(bodies, venus_data)
     # Apply after component reuse too; keep input metadata and credentials
     # separate, and never inherit the old 4096-frame playback cadence.
     module('primary_audio', 'prepare-sq2-primary-audio.py').install(bodies, records, new_record)
@@ -1299,8 +1302,8 @@ def build(args, compile_kernel):
     reuse = None
     replacements, graphics_inputs, compiled_helpers = {}, {}, {}
     if getattr(args, 'reuse_components', None):
-        require(args.kernel_mode == 'source' and not args.kernel_patches,
-                'Component reuse requires source mode and no new --kernel-patches')
+        require(not args.kernel_patches,
+                'Component reuse cannot be combined with new --kernel-patches')
         from full_image_reuse import load as load_reuse
         reuse, replacements, graphics_inputs, reuse_receipt = load_reuse(args.reuse_components)
         from full_image_reuse import prepared_runtime
@@ -1310,9 +1313,6 @@ def build(args, compile_kernel):
             existing = getattr(args, attr, None)
             require(existing is None or existing.resolve() == reuse[role], 'Conflicting reused '+role+' inputs')
             setattr(args, attr, reuse[role])
-    # A prebuilt Image cannot carry new patches; never silently ignore them.
-    if args.kernel_mode == 'prebuilt' and args.kernel_patches:
-        raise ValueError('--kernel-patches requires --kernel-mode source')
     # Make every derived path absolute: make interprets CROSS_COMPILE and
     # O= relative to the kernel source directory, so a relative output path
     # would silently break the toolchain prefix.
@@ -1331,6 +1331,18 @@ def build(args, compile_kernel):
     mica_vendor_build_prop = None
     mica_target_slices_dir = None
     mica_base_slices_dir = None
+    template = regular(args.template) if args.template else None
+    if not template:
+        import prepare_efi
+        prepare_efi.check_inputs(private)
+    firmware_manifest = {} if template else json.loads((private/'RESOURCE-MANIFEST.json').read_text())
+    surface_resources = firmware_manifest.get('schema') == 2
+    if surface_resources:
+        import prepare_firmware
+        prepare_firmware.verify(private, firmware_manifest)
+    public_base = None
+    if not getattr(args, 'minimal_partitions', True):
+        require(template and not mica_ota_base_dir, 'Preserving the original layout requires --template without --mica-ota-base')
     if mica_ota_base_dir is not None:
         mica_ota_base_dir = Path(mica_ota_base_dir).resolve()
         mica_manifest_path = mica_ota_base_dir / 'MICA-OTA-BASE.json'
@@ -1339,14 +1351,19 @@ def build(args, compile_kernel):
         mica_target_slices_dir = Path(mica_ota_meta['target_slices_dir']).resolve()
         mica_base_slices_dir = Path(mica_ota_meta['base_slices_dir']).resolve()
         android_inputs_dir = Path(mica_ota_meta['android_inputs_dir']).resolve()
+    elif template is None:
+        from mica_recovery import validate
+        public_base = validate(private/'mica', verify_slices=True)
+        mica_target_slices_dir = private/'mica/slices'
+        android_inputs_dir = private/'mica/android'
+    else:
+        mica_desktop_services_jar = regular(private/'suspend/desktop-services.jar')
+        mica_services_jar = regular(private/'typec/services.jar')
+    if mica_target_slices_dir is not None:
         mica_desktop_services_jar = regular(android_inputs_dir / 'desktop-services.jar')
         mica_services_jar = regular(android_inputs_dir / 'services.jar')
         mica_vendor_build_prop = regular(android_inputs_dir / 'vendor_build.prop').read_bytes()
-    else:
-        regular(private/'suspend/desktop-services.jar')
-        regular(private/'typec/services.jar')
     source_commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
-    template=regular(args.template or private/'template.img')
     require(args.jobs>0,'--jobs must be positive')
     require(not args.output.exists(),'Full build output must be fresh')
     args.output.mkdir(parents=True)
@@ -1366,7 +1383,7 @@ def build(args, compile_kernel):
     if not getattr(args, 'without_camera', False):
         from full_image_camera import load
         camera = load(getattr(args, 'camera_inputs', None) or private/'camera',
-                      source_build=args.kernel_mode == 'source')
+                      source_build=True)
     sensors = None
     if not getattr(args, 'without_sensors', False):
         from full_image_sensors import load
@@ -1391,20 +1408,25 @@ def build(args, compile_kernel):
             face_hal_path=getattr(args, 'face_hal', None),
             compiled_payload=compiled_face,
         )
+    import venus_firmware as vf
+    venus_fw = private/vf.ESP_PATH
+    venus_data = venus_fw.read_bytes()
+    venus_profile = vf.identify(venus_data)
+    if sensors is not None:
+        vf.verify_efi(venus_data, sensors['qebspilaa64.efi'])
+        if surface_resources:
+            prepare_firmware.check_sensors(firmware_manifest, sensors)
     compiled=reuse['kernel'] if reuse else None
-    kernel_build_dir = None
-    kernel_cross = None
     kernel_ksu_strip_report = None
+    patch_report = None
     with_custom_wallpaper = bool(getattr(args, 'with_custom_wallpaper', False))
     enable_fbe = not bool(getattr(args, 'disable_fbe', False))
-    patch_report = None
-    if args.kernel_mode=='source' and not reuse:
+    if not reuse:
         source=private/'kernel-6.18/source'
         recipe=json.loads((source/'SOURCE.json').read_text())
         require(recipe.get('current_release_patches') is True,'Source inputs are not prepared for current release')
         compiled=args.output/'kernel-export'
         build_dir=args.build_dir or args.output/'kernel-build'
-        kernel_build_dir = build_dir
         extracted=build_dir.parent/(build_dir.name+'-sources')
         require(not extracted.exists(),'Source extraction directory must be fresh: '+str(extracted))
         extracted.mkdir(parents=True)
@@ -1465,6 +1487,7 @@ def build(args, compile_kernel):
         )
         run([sys.executable,ROOT/'scripts/build.py','compile','--source',extracted/'kernel',
              '--external-sources',extracted/'external','--config',kernel_config_path,
+             '--venus-firmware',venus_fw,
              '--build-dir',build_dir,'--output',compiled,'--cross-compile',cross,
              '--jobs',str(args.jobs),'--build-only'])
     if camera is not None and compiled and not reuse:
@@ -1475,21 +1498,24 @@ def build(args, compile_kernel):
         rebuild_modules(sensors, extracted/'kernel', build_dir, args.output, cross, run)
     bundle=args.output/'paired/EFI/SQ2Nat'
     bundle.mkdir(parents=True)
-    original=private/'kernel-6.18/EFI/SQ2Nat'
-    for name in ('start.efi','el2launch.efi','qebspilaa64.efi','tcblaunch.exe','kernel-options.txt'):
-        shutil.copyfile(original/name,bundle/name)
+    from full_image_boot_source import efi_inputs
+    for name, path in efi_inputs(private, legacy=bool(template), sensors=sensors is not None).items():
+        shutil.copyfile(regular(path), bundle/name)
     graphics_token = [t for t in (bundle/'kernel-options.txt').read_text().split()
                       if t.startswith('sq2.vulkan=')]
     require(graphics_token, 'Missing sq2.vulkan= boot option')
     graphics_token = graphics_token[0]
     if args.graphics in ('mesa', 'hybrid'):
         graphics_token = rewrite_mesa_boot_selection(bundle)
-    if compiled:
-        shutil.copyfile(compiled/'Image',bundle/'Image')
+    require(compiled is not None, 'Source-compiled or reused kernel output is required')
+    shutil.copyfile(compiled/'Image',bundle/'Image')
+    if template:
         run(['dtc','-q','-I','dts','-O','dtb','-o',bundle/'android-el2.dtb',private/'kernel-6.18/board.dts'])
     else:
-        for name in ('Image','android-el2.dtb'):
-            shutil.copyfile(original/name,bundle/name)
+        from full_image_models import source_board
+        board, board_report = source_board(compiled)
+        (bundle/'android-el2.dtb').write_bytes(board)
+        (args.output/'BOARD-SOURCE.json').write_text(json.dumps(board_report, indent=2)+'\n')
     if camera is not None:
         from full_image_camera import prepare_dtb
         camera_dt = bundle/'android-el2.dtb'
@@ -1500,11 +1526,18 @@ def build(args, compile_kernel):
         sensor_dt.write_bytes(prepare_dtb(sensor_dt.read_bytes(), sensors))
         (bundle/'qebspilaa64.efi').write_bytes(sensors['qebspilaa64.efi'])
     wifi_mpss_mod = module('spx_wifi_mpss_fw', 'prepare-spx-wifi-mpss-fw.py')
-    wifi_mpss = wifi_mpss_mod.load_optional(private)
+    # The standard firmware tree already carries both modem variants.
+    wifi_mpss = None if surface_resources else wifi_mpss_mod.load_optional(private)
     wifi_mpss_efi_source = None
+    if surface_resources:
+        if prepare_firmware.WIFI.encode() not in (bundle/'qebspilaa64.efi').read_bytes():
+            raise ValueError('EFI lacks the Wi-Fi MPSS path')
+        wifi_mpss_efi_source = 'surface-firmware'
     if wifi_mpss is not None:
         qebspil_roots = (
+            private.parent / 'sources',
             private.parent / 'dependency-import/sources',
+            ROOT / 'private/sources',
             ROOT / 'private/dependency-import/sources',
         )
         qebspil_src = next(
@@ -1513,7 +1546,6 @@ def build(args, compile_kernel):
              and (r / 'qebspil-dtc/.git').exists()),
             None,
         )
-        venus_fw = private / 'kernel-6.18/firmware/qcom/venus-5.2/venus.mbn'
         prebuilt_wifi_efi = private / 'wifi-mpss/qebspilaa64.efi'
         if qebspil_src is not None and venus_fw.is_file() and shutil.which('aarch64-linux-gnu-gcc'):
             efi_work = args.output / 'qebspil-wifi-mpss'
@@ -1534,18 +1566,14 @@ def build(args, compile_kernel):
         elif prebuilt_wifi_efi.is_file():
             (bundle / 'qebspilaa64.efi').write_bytes(prebuilt_wifi_efi.read_bytes())
             wifi_mpss_efi_source = str(prebuilt_wifi_efi)
-    # Both prebuilt and source default builds must contain the accepted sleep
-    # fix. Source mode selects this build's module, never a same-release donor.
+    venus_modules = list((compiled/'modules-stage').rglob('venus-core.ko'))
+    require(len(venus_modules) == 1, 'Expected one Venus core module')
+    vf.verify_pair(venus_data, (bundle/'qebspilaa64.efi').read_bytes(), venus_modules[0].read_bytes())
+    # Default builds must contain the accepted sleep fix compiled for this kernel.
     from full_image_suspend import load as load_suspend
-    if mica_desktop_services_jar is not None:
-        suspend = load_suspend(private/'suspend', bundle/'Image', compiled, desktop_services_jar=mica_desktop_services_jar)
-    else:
-        suspend = load_suspend(private/'suspend', bundle/'Image', compiled)
+    suspend = load_suspend(private/'suspend', bundle/'Image', compiled, desktop_services_jar=mica_desktop_services_jar)
     from full_image_typec import load as load_typec, prepare_dtb as typec_dtb
-    if mica_services_jar is not None:
-        typec = load_typec(private/'typec', bundle/'Image', args.output/'typec', compiled, services_jar=mica_services_jar)
-    else:
-        typec = load_typec(private/'typec', bundle/'Image', args.output/'typec', compiled)
+    typec = load_typec(private/'typec', bundle/'Image', args.output/'typec', compiled, services_jar=mica_services_jar)
     dt=bundle/'android-el2.dtb'
     dt.write_bytes(typec_dtb(dt.read_bytes()))
     dt.write_bytes(module('spx_backlight_dt', 'prepare-spx-backlight-dtb.py').prepare(dt.read_bytes()))
@@ -1554,10 +1582,7 @@ def build(args, compile_kernel):
     dt.write_bytes(module('spx_cpu_eas_dt', 'prepare-spx-cpu-eas-dtb.py').prepare(dt.read_bytes()))
     dt.write_bytes(module('spx_gpu_bw_dt', 'prepare-spx-gpu-bw-dtb.py').prepare(dt.read_bytes()))
     lid_dt = module('spx_lid_dt', 'prepare-spx-lid-dtb.py')
-    hall_lid_enabled = bool(
-        (args.kernel_mode == 'source' or getattr(args, 'enable_hall_lid', False))
-        and not getattr(args, 'without_hall_lid', False)
-    )
+    hall_lid_enabled = not bool(getattr(args, 'without_hall_lid', False))
     if not lid_dt.has_hall_lid_node(dt.read_bytes()):
         dt.write_bytes(
             lid_dt.prepare(
@@ -1566,7 +1591,7 @@ def build(args, compile_kernel):
                 kernel_source=(extracted/'kernel' if compiled and not reuse else None),
             )
         )
-    if args.graphics == 'hybrid' and args.kernel_mode == 'source':
+    if args.graphics == 'hybrid':
         from full_image_qti_submit import build_payload
         graphics_inputs['qti_submit_payload'] = build_payload(
             private, args.output/'qti-submit-runtime',
@@ -1584,6 +1609,7 @@ def build(args, compile_kernel):
         face=face,
         anonymous=True,
         runtime_replacements=replacements,
+        venus_data=venus_data,
         graphics_inputs=graphics_inputs,
         compiled_helpers=compiled_helpers,
         ota_version=getattr(args, 'ota_version', None),
@@ -1603,7 +1629,7 @@ def build(args, compile_kernel):
         super_mib=getattr(args, 'super_mib', None),
         super_slices_dir=mica_target_slices_dir,
         minimal_partitions=bool(getattr(args, 'minimal_partitions', True)),
-        jobs=args.jobs,build_only=False,resume_build=False,kernel_mode=args.kernel_mode,
+        jobs=args.jobs,build_only=False,resume_build=False,kernel_mode='source',
         graphics_argument=graphics_token,esp_only=esp_only,anonymous=True,
         boot_gnu_efi=boot_gnu_efi)
     extra_firmware = {}
@@ -1632,13 +1658,14 @@ def build(args, compile_kernel):
             previous_manifest=getattr(args, 'ota_baseline', None),
             previous_super_sha256=getattr(args, 'ota_previous_super_sha256', None),
             mode=effective_ota_mode,
-            super_unchanged_hint=(None if mica_ota_meta is not None else True),
+            super_unchanged_hint=(None if mica_target_slices_dir is not None else True),
             version=getattr(args, 'ota_version', None),
             source_commit=source_commit,
             base_slices_dir=(mica_base_slices_dir if effective_ota_mode == 'super-delta' else None),
             target_slices_dir=(mica_target_slices_dir if effective_ota_mode == 'super-delta' else None),
         )
-    report.update(source_compiled=bool(compiled),private_root=str(private),
+    report.update(source_compiled=True,private_root=str(private),
+        mica_recovery_build=public_base['build'] if public_base else None,
         mica_ota_base=(
             {
                 'base_build': mica_ota_meta['base_build'],
@@ -1670,9 +1697,11 @@ def build(args, compile_kernel):
         suspend_enabled=True,
         hall_lid_enabled=hall_lid_enabled,
         typec_enabled=True, lower_usb_default='auto',
-        suspend_module_source=('matched-incremental-rebuild' if reuse else 'fresh-compiled') if compiled else 'image-paired-prebuilt',
+        suspend_module_source=('matched-incremental-rebuild' if reuse else 'fresh-compiled'),
         sensors_enabled=sensors is not None,
         wifi_mpss=(
+            dict(firmware_manifest['surface_dsp'][prepare_firmware.WIFI], efi_source=wifi_mpss_efi_source)
+            if surface_resources else
             dict(wifi_mpss[1], efi_source=wifi_mpss_efi_source)
             if wifi_mpss is not None else None
         ),
@@ -1692,8 +1721,7 @@ def build(args, compile_kernel):
         esp_only=esp_only,
         kernel_patches=patch_report['patch_count'] if patch_report else 0,
         kernel_patches_external_msm_synced=(patch_report['external_msm_synced'] if patch_report else None),
-        kernel_patches_note=('prebuilt accepted Image: no patches applied' if args.kernel_mode=='prebuilt'
-                             else None),
         hardware_validated=False)
+    report['venus_firmware'] = dict(version=venus_profile['version'], sha256=venus_profile['sha256'])
     (args.output/'FULL-IMAGE.json').write_text(json.dumps(report,indent=2)+'\n')
     return report

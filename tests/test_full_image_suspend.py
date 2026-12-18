@@ -86,7 +86,7 @@ class SleepFix(unittest.TestCase):
 
     def test_default_build_wired_without_opt_in(self):
         build = (ROOT/'scripts/full_image.py').read_text()
-        self.assertIn("suspend = load_suspend(private/'suspend', bundle/'Image', compiled)", build)
+        self.assertIn("suspend = load_suspend(private/'suspend', bundle/'Image', compiled, desktop_services_jar=mica_desktop_services_jar)", build)
         self.assertIn('suspend=suspend,', build)
         hooks = (ROOT/'scripts/full_image_video.py').read_text()
         self.assertIn('changed.extend(sleep_fix.apply(directory))', hooks)

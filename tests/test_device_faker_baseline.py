@@ -95,9 +95,34 @@ def mock_touch_module(orig_module):
                 'etc/sq2-touch-calibration/wizard.apk': (0o100644, b'PKmockapk'),
             }, {'mock': True}
 
+    class FakePrimaryAudio:
+        @staticmethod
+        def install(*_args, **_kwargs):
+            return None
+
+    class FakeDtbPrep:
+        @staticmethod
+        def prepare(data, **_kwargs):
+            return data
+
+        @staticmethod
+        def has_hall_lid_node(_data):
+            return True
+
     def wrapper(name, filename):
         if name == 'full_image_touch':
             return FakeTouch
+        if name == 'primary_audio':
+            return FakePrimaryAudio
+        if name in (
+            'spx_backlight_dt',
+            'spx_edp_dt',
+            'spx_spmi_pdc_dt',
+            'spx_cpu_eas_dt',
+            'spx_gpu_bw_dt',
+            'spx_lid_dt',
+        ):
+            return FakeDtbPrep
         return orig_module(name, filename)
 
     return wrapper
@@ -112,7 +137,6 @@ def stage_mock_private(root, fake_zip=None):
         b'#!/bin/busybox sh\n'
         b'echo init\n'
         + full_image.ANCHOR
-        + full_image.HOOK
     )
     fixture_files = {
         'init': (0o100755, init_bytes),
@@ -120,6 +144,7 @@ def stage_mock_private(root, fake_zip=None):
         'bin/start-ssh': (0o100755, b'#!/bin/sh\n'),
         'etc/shadow': (0o100600, b'root:*:0:0:99999:7:::\n'),
         'etc/renderer/shader_cache': (0o100644, b'renderer-data'),
+        'etc/fstab.sq2-native': (0o100644, b'/dev/block/by-name/userdata /data ext4 rw,nodev,noatime,nosuid wait,latemount\n'),
     }
     records = {}
     for rel, (mode, data) in fixture_files.items():
@@ -140,11 +165,16 @@ def stage_mock_private(root, fake_zip=None):
     (runtime / 'records.json').write_text(json.dumps(records))
 
     (root / 'template.img').write_bytes(b'template')
+    (root / 'suspend').mkdir(parents=True, exist_ok=True)
+    (root / 'suspend' / 'desktop-services.jar').write_bytes(b'desktop-services-jar')
+    (root / 'typec').mkdir(parents=True, exist_ok=True)
+    (root / 'typec' / 'services.jar').write_bytes(b'services-jar')
     efi = root / 'kernel-6.18' / 'EFI' / 'SQ2Nat'
     efi.mkdir(parents=True)
     for name in ('start.efi', 'el2launch.efi', 'qebspilaa64.efi', 'tcblaunch.exe', 'Image', 'android-el2.dtb'):
         (efi / name).write_bytes(name.encode())
     (efi / 'kernel-options.txt').write_text('root=/dev/ram0 sq2.vulkan=qcom\n')
+    (root / 'kernel-6.18' / 'board.dts').write_text('/dts-v1/;\n/ { compatible = "microsoft,surface-pro-x", "qcom,sc8180x"; };\n')
 
     if fake_zip is not None:
         ksu_dir = root / 'ksu-modules'
@@ -308,12 +338,21 @@ exit 1
                 self.assertEqual(res_skip.stdout.strip(), '')
                 self.assertEqual(len(log_file.read_text().strip().splitlines()), 1)
 
-    def test_assemble_runtime_embeds_ksu_module_on_baseline(self):
-        fake_zip = make_device_faker_zip()
+    def test_assemble_runtime_strips_ksu_even_if_present_in_private_baseline(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             private = root / 'private'
-            stage_mock_private(private)
+            stage_mock_private(private, fake_zip=make_device_faker_zip())
+            files = private / 'full-image-runtime' / 'files'
+            records_path = private / 'full-image-runtime' / 'records.json'
+            records = json.loads(records_path.read_text())
+            (files / 'bin' / 'ksu-framework-boot').write_bytes(b'#!/bin/sh\n')
+            records['bin/ksu-framework-boot'] = full_image.new_record(0o100755)
+            (files / 'etc' / 'sq2-ksu').mkdir(parents=True, exist_ok=True)
+            (files / 'etc' / 'sq2-ksu' / 'ksud').write_bytes(b'ksud')
+            records['etc/sq2-ksu'] = full_image.new_record(0o040755)
+            records['etc/sq2-ksu/ksud'] = full_image.new_record(0o100755)
+            records_path.write_text(json.dumps(records))
             out_cpio = root / 'initramfs.cpio.gz'
 
             with (
@@ -325,88 +364,98 @@ exit 1
                     private,
                     out_cpio,
                     graphics='hybrid',
-                    ksu_modules={'device_faker.zip': fake_zip},
                 )
             self.assertEqual(report, {'graphics': 'hybrid'})
             members = parse_cpio_gz(out_cpio.read_bytes())
             self.assertEqual(len(members), 2)
             main_files, cred_files = members
-            self.assertEqual(main_files['etc/sq2-ksu-modules/device_faker.zip'], fake_zip)
-            self.assertIn('bin/sq2-ksu-modules-boot', main_files)
-            init_txt = main_files['init']
-            self.assertIn(full_image.KSU_MODULES_HOOK, init_txt)
-            self.assertLess(init_txt.index(full_image.KSU_MODULES_HOOK), init_txt.index(full_image.ANCHOR))
+            self.assertNotIn('bin/ksu-framework-boot', main_files)
+            self.assertNotIn('etc/sq2-ksu/ksud', main_files)
+            self.assertNotIn('bin/sq2-ksu-modules-boot', main_files)
+            self.assertNotIn('etc/sq2-ksu-modules/device_faker.zip', main_files)
             self.assertEqual(set(cred_files), {'bin/dropbear', 'bin/start-ssh', 'etc/shadow'})
             self.assertIn('BASELINE.sha256', main_files)
 
-    def test_full_image_build_baseline_integrates_device_faker_fork(self):
+    def test_full_image_build_stock_hybrid_never_embeds_ksu_modules(self):
         fake_zip = make_device_faker_zip()
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             private = root / 'private'
             stage_mock_private(private, fake_zip=fake_zip)
+            import venus_firmware as vf
+            (private/vf.ESP_PATH).parent.mkdir(parents=True)
+            (private/vf.ESP_PATH).write_bytes(b'fixture-video')
+            compiled_kernel = root / 'reused-kernel'
+            compiled_kernel.mkdir()
+            (compiled_kernel / 'Image').write_bytes(b'PURE-KERNEL-IMAGE')
+            mods_dir = compiled_kernel / 'modules-stage/lib/modules/6.18.60-sq2-android1'
+            mods_dir.mkdir(parents=True)
+            (mods_dir / 'venus-core.ko').write_bytes(b'mock-ko')
+            (mods_dir / 'venus-dec.ko').write_bytes(b'mock-ko')
 
             def fake_disk_build(disk_args):
                 return {'disk_built': True, 'graphics_argument': disk_args.graphics_argument}
 
             with (
                 mock.patch('disk_image.build', side_effect=fake_disk_build),
+                mock.patch.object(vf, 'identify', return_value=dict(version='fixture', sha256='fixture')),
+                mock.patch.object(vf, 'verify_pair'),
                 mock.patch.object(full_image, 'module', side_effect=mock_touch_module(full_image.module)),
                 mock.patch.object(full_image, 'hybrid_runtime', return_value={'graphics': 'hybrid'}),
                 mock.patch.object(full_image, 'rewrite_mesa_boot_selection', return_value='sq2.vulkan=mesa'),
                 mock.patch('full_image_advanced_control.install'),
+                mock.patch('full_image_reuse.load', return_value=({'kernel': compiled_kernel, 'camera': None, 'sensors': None}, {}, {}, {'prepared_runtime': None})),
+                mock.patch('full_image_reuse.prepared_runtime', return_value=({}, {})),
+                mock.patch('full_image_qti_submit.build_payload', return_value={}),
+                mock.patch('full_image_video.validate_venus_core_module', return_value=None),
+                mock.patch('full_image_video.validate_venus_dec_module', return_value=None),
                 mock.patch('full_image_suspend.load', return_value=None),
                 mock.patch('full_image_typec.load', return_value=None),
                 mock.patch('full_image_typec.prepare_dtb', side_effect=lambda b: b),
-                mock.patch('build_ksu_modules.resolve_default_ksu_modules',
-                           side_effect=lambda **kw: ({}, {'device_faker_fork': None}) if kw.get('skip_device_faker') else (
-                               {'device_faker.zip': fake_zip},
-                               {'device_faker_fork': {'source': 'private-ksu-modules', 'fork_url': df_mod.FORK_URL, 'sha256': hashlib.sha256(fake_zip).hexdigest()}},
-                           )),
+                mock.patch('full_image_boot_source.check_inputs', side_effect=lambda src: Path(src).resolve()),
             ):
                 args = argparse.Namespace(
                     output=root / 'out-hybrid',
                     private_root=private,
-                    template=None,
+                    template=private/'template.img',
                     build_dir=None,
-                    kernel_mode='prebuilt',
+                    reuse_components=root / 'reuse.json',
                     kernel_patches=None,
                     cross_compile=None,
                     jobs=1,
                     graphics='hybrid',
-                    device_faker_zip=None,
-                    device_faker_src=None,
-                    skip_device_faker=False,
                     without_camera=True,
                     without_sensors=True,
+                    without_gnss=True,
+                    without_face=True,
                     esp_only=True,
+                    skip_ota=True,
                 )
                 report = full_image.build(args, lambda _: {})
 
                 self.assertEqual(report['graphics'], 'hybrid')
-                self.assertEqual(report['device_faker_fork']['source'], 'private-ksu-modules')
-                self.assertEqual(report['device_faker_fork']['fork_url'], df_mod.FORK_URL)
+                self.assertTrue(report['source_compiled'])
+                self.assertTrue(report['components_reused'])
+                self.assertFalse(report['ksu_enabled'])
                 recorded = json.loads((args.output / 'FULL-IMAGE.json').read_text())
-                self.assertEqual(recorded['device_faker_fork']['sha256'], hashlib.sha256(fake_zip).hexdigest())
+                self.assertFalse(recorded['ksu_enabled'])
+                self.assertTrue(recorded['kernel_purity']['userspace_ksu_stripped'])
                 members = parse_cpio_gz((args.output / 'paired/EFI/SQ2Nat/initramfs.cpio.gz').read_bytes())
-                self.assertEqual(members[0]['etc/sq2-ksu-modules/device_faker.zip'], fake_zip)
+                self.assertNotIn('etc/sq2-ksu-modules/device_faker.zip', members[0])
 
-                skip_args = argparse.Namespace(**{**vars(args), 'output': root / 'out-skip', 'skip_device_faker': True})
-                skip_report = full_image.build(skip_args, lambda _: {})
-                self.assertIsNone(skip_report['device_faker_fork'])
-                skip_members = parse_cpio_gz((skip_args.output / 'paired/EFI/SQ2Nat/initramfs.cpio.gz').read_bytes())
-                self.assertNotIn('etc/sq2-ksu-modules/device_faker.zip', skip_members[0])
-
-    def test_build_lts_full_image_cli_defaults_to_hybrid_with_device_faker_flags(self):
+    def test_build_lts_full_image_cli_defaults_to_hybrid_and_rejects_ksu_flags(self):
         res = subprocess.run(
             [sys.executable, str(ROOT / 'scripts/build-lts.py'), 'full-image', '--help'],
             capture_output=True,
             text=True,
             check=True,
         )
-        self.assertIn('--device-faker-zip', res.stdout)
-        self.assertIn('--device-faker-src', res.stdout)
-        self.assertIn('--skip-device-faker', res.stdout)
+        self.assertNotIn('--with-ksu', res.stdout)
+        self.assertNotIn('--device-faker-zip', res.stdout)
+        self.assertNotIn('--device-faker-src', res.stdout)
+        self.assertNotIn('--skip-device-faker', res.stdout)
+        self.assertNotIn('--kernel-mode', res.stdout)
+        self.assertNotIn('--enable-hall-lid', res.stdout)
         self.assertIn("hybrid", res.stdout)
 
 

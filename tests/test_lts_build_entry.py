@@ -89,11 +89,20 @@ class LtsEntry(unittest.TestCase):
         p.write_text(policy()['kernel_release'] + '\n')
         self.assertEqual(validate_build_tree(self.root), policy()['kernel_release'])
 
+    def test_external_modules_and_venus_pin_are_selected_together(self):
+        parsed = build.build_parser().parse_args([
+            'compile', '--source', 'kernel', '--external-sources', 'external',
+            '--build-dir', 'work', '--output', 'export', '--cross-compile', 'aarch64-linux-gnu-',
+            '--venus-firmware', 'venus.mbn'])
+        self.assertEqual(parsed.external_sources, Path('external'))
+        self.assertEqual(parsed.venus_firmware, Path('venus.mbn'))
+        self.assertFalse(parsed.core_only)
+
     def test_all_aliases_share_help_and_reject_legacy_disk_flags(self):
         for name in ('build.py', 'build-surface-pro-x.py', 'build-source-boot.py', 'build-source-disk.py', 'build-sq2-default.py'):
             p = subprocess.run([sys.executable, str(ROOT / 'scripts' / name), '--help'], capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, p.stderr)
-            self.assertIn('{import-private,full-image,ota,verify,package,single-user,disk-image,compile}', p.stdout)
+            self.assertIn('{import-private,full-image,ota,verify,package,stock-user,disk-image,compile,doctor,prepare-base,prepare-platform,prepare-venus,prepare-camera,prepare-sensors,prepare-firmware,prepare-efi,prepare-runtime}', p.stdout)
             p = subprocess.run([sys.executable, str(ROOT / 'scripts' / name), '--template', 'old.img'], capture_output=True)
             self.assertNotEqual(p.returncode, 0)
 
@@ -280,7 +289,7 @@ class LtsEntry(unittest.TestCase):
             parser = build.build_parser()
             self.assertEqual(parser.parse_args(['full-image', '--output', 'out']).jobs, 15)
             self.assertEqual(
-                parser.parse_args(['disk-image', '--resources', 'r', '--single-user-initramfs', 'i', '--output', 'o']).jobs,
+                parser.parse_args(['disk-image', '--resources', 'r', '--initramfs', 'i', '--output', 'o']).jobs,
                 15,
             )
             self.assertEqual(

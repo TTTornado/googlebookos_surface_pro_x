@@ -807,10 +807,13 @@ def build(args):
     require(not output.is_symlink() and (not output.exists() or resume),'Output directory must be fresh (or explicitly resume this build)')
     template = getattr(args, 'template', None)
     candidate = regular(getattr(args, 'initramfs', None) or getattr(args, 'single_user_initramfs', None))
-    recovery = regular(args.recovery_zip) if not template else None
+    super_slices_dir=getattr(args,'super_slices_dir',None)
+    minimal_partitions=bool(getattr(args,'minimal_partitions',False))
+    slices_only = super_slices_dir is not None and not template
+    require(not slices_only or minimal_partitions, 'Standalone slices require the minimal layout')
+    recovery = regular(args.recovery_zip) if not template and not slices_only else None
     resources = args.resources.resolve()
     selected = policy()
-    google = json.loads((ROOT/'configs/sources.lock.json').read_text())['googlebook']
     input_root = getattr(args, 'private_root', None) or resources/'private/build-inputs'
     bundle = getattr(args, 'prepared_bundle', None) or input_root/'kernel-6.18/EFI/SQ2Nat'
     if not getattr(args, 'prepared_bundle', None):
@@ -834,7 +837,9 @@ def build(args):
         require(p.returncode==0,'Tool failed; see COMMANDS.json: '+cmd[0])
         return p.stdout
     source=work/'mica-original.raw'
-    if template:
+    if slices_only:
+        source = None
+    elif template:
         source = regular(template)
         print('USE_ORIGINAL_TEMPLATE ' + str(source), flush=True)
     elif resume and source.exists() and (output/'LAYOUT.json').is_file():
@@ -848,12 +853,11 @@ def build(args):
             with archive.open(images[0]) as src,source.open('xb') as dst:
                 shutil.copyfileobj(src,dst,8*M)
     gpt=module('disk_gpt','inspect-recovery.py')
-    original=gpt.inspect(source)
-    original_map={p['name']:p for p in original['partitions']}
+    if source is not None:
+        original=gpt.inspect(source)
+        original_map={p['name']:p for p in original['partitions']}
     base=candidate.read_bytes()
     c=cpio_module();before=c.entries(gzip.decompress(base))
-    minimal_partitions=bool(getattr(args,'minimal_partitions',False))
-    super_slices_dir=getattr(args,'super_slices_dir',None)
     super_mib=getattr(args,'super_mib',None)
     slice_plan=None
     file_slice_plan=None
@@ -861,10 +865,7 @@ def build(args):
     compacted_super=None
     if minimal_partitions:
         if super_slices_dir is not None:
-            slice_order = [line.split()[0] for line in before['etc/sq2-ssd-super-slices'][1].decode().splitlines() if line.strip()]
-            compacted_super, file_slice_plan, super_slices_override = compact_super_slices_from_dir(
-                super_slices_dir, slice_order=tuple(slice_order)
-            )
+            compacted_super, file_slice_plan, super_slices_override = compact_super_slices_from_dir(super_slices_dir)
             slice_plan = file_slice_plan
             if super_mib is None:
                 super_mib = 4096
@@ -932,6 +933,10 @@ def build(args):
         from full_image_models import from_template
         from_template(tree,source,original_map['SQ2PROBE']['offset'],
                       (bundle/'start.efi').read_bytes(),work,graphics_argument)
+    elif slices_only:
+        from full_image_models import install_profiles
+        profiles = install_profiles(tree, None, (bundle/'start.efi').read_bytes(), graphics_argument)
+        (work/'MODEL-PROFILES.json').write_text(json.dumps(profiles, indent=2)+'\n')
     # Model-profile installation creates el1launch.efi from el2launch.efi.
     # Wrap only after both model-specific launchers have been finalized.
     install_boot_source(tree, Path(shim))
@@ -1074,14 +1079,12 @@ def build(args):
             'source_private_baseline':selected['baseline'],'single_user_parent_sha256':None,
             'template':str(template) if template else None,'template_layout_preserved':bool(template) and not minimal_partitions,
             'minimal_partitions':minimal_partitions,
-            'kernel_mode':getattr(args,'kernel_mode','prebuilt'),
+            'kernel_mode':'source',
             'final_initramfs_sha256':hashlib.sha256(payload).hexdigest(),'super_sha256':super_sha256,'storage_payload':audit,
             'pristine_partition_sha256':partition_hashes,'fresh_filesystems':fresh,'efi_files':files,
             'all_efi_files_readback_verified':not build_only,'content_hash_validation':not build_only,'zeroed_identity_partitions':zeroed,'build_only_requested':build_only,'new_rollback_performed':False,'device_written':False,'hardware_boot_tested':False,
             'private_identity_present':not getattr(args, 'anonymous', False),'anonymous_public_image':False,'userdata_migrated':False,
-            'hardware_scope':('New source-compiled kernel candidate with accepted SQ2 userspace inputs; boot/user0/SQ1 untested'
-                              if getattr(args,'kernel_mode','prebuilt')=='source' else
-                              'SQ2 accepted runtime inputs; new disk boot, user-0 applications and SQ1 remain untested')}
+            'hardware_scope':'New source-compiled kernel candidate with accepted SQ2 userspace inputs; boot/user0/SQ1 untested'}
     (output/'IMAGE-MANIFEST.json').write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps({k:report[k] for k in ['image','image_bytes','image_sha256','compressed_image','compressed_bytes','compressed_sha256','final_initramfs_sha256','hardware_boot_tested']},indent=2),flush=True)
     return report
