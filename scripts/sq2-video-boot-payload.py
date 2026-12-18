@@ -3,7 +3,9 @@ import gzip, hashlib
 from pathlib import Path
 
 PAYLOAD_SHA='12f1c0d506d5dc654461e07bba96869ad601bf493e2b56d1ffc3ad3c64a299fc'
-FIRMWARE_SHA='4e93d34504da96320775476bbd509aa06f985b48fb781d4436c8eb812b929928'
+import json
+_venus = json.loads((Path(__file__).resolve().parents[1]/'configs/venus-firmware.json').read_text())
+FIRMWARE_SHA = _venus['profiles'][_venus['baseline']]['sha256']
 HELPERS={'video-codec-manifest-stage':'video-runtime-stage',
          'video-runtime-framework-boot':'video-runtime-framework-boot',
          'video-decoder-lab-start':'video-decoder-lab-start'}

@@ -17,6 +17,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('reuse-components','kernel-build','source','output'):
         p.add_argument('--'+name, type=Path, required=True)
+    p.add_argument('--venus-firmware', type=Path)
     p.add_argument('--cross-compile', default='aarch64-linux-gnu-')
     p.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) - 1))
     a = p.parse_args()
@@ -46,7 +47,12 @@ def main():
     work = a.output/'venus-source'; shutil.copytree(source,work)
     command = ['make','-C',kout,'ARCH=arm64','CROSS_COMPILE='+a.cross_compile,'M='+str(work)]
     run('clean',command+['clean'])
-    report['source_patch'] = ensure_venus_source_hooks(work); save()
+    import venus_firmware as vf
+    profile = vf.identify(a.venus_firmware.read_bytes()) if a.venus_firmware else vf.BASELINE
+    report['venus_version'] = profile['version']
+    report['source_patch'] = ensure_venus_source_hooks(work)
+    vf.configure_driver(work, profile)
+    save()
     run('modules',command+['-j'+str(a.jobs),'modules'])
     validate_module((work/'venus-core.ko').read_bytes())
     # Retain every unaffected staged module and the original kernel bytes.

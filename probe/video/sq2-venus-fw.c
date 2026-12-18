@@ -22,6 +22,7 @@
 #include <crypto/hash.h>
 #include <crypto/sha2.h>
 #include "sq2_video_fw_layout.h"
+#include "sq2-venus-version.h"
 #include "sq2-fw-transaction.h"
 #include "sq2-venus-fw.h"
 #include "sq2-pil-region.h"
@@ -248,17 +249,14 @@ int sq2_venus_fw_probe_gap(void)
 
 static int sq2_fw_check_image(const struct firmware *fw)
 {
- static const u8 expected[32] = {
-  0x4e,0x93,0xd3,0x45,0x04,0xda,0x96,0x32,0x07,0x75,0x47,0x6b,0xbd,0x50,0x9a,0xa0,
-  0x6f,0x98,0x5b,0x48,0xfb,0x78,0x1d,0x44,0x36,0xc8,0xeb,0x81,0x2b,0x92,0x99,0x28
- };
+ static const u8 expected[32] = SQ2_VENUS_SHA256;
  struct sq2_fw_layout layout;
  struct crypto_shash *tfm;
  struct shash_desc *desc;
  u8 digest[32];
  int ret;
 
- if (fw->size != 1159200 || sq2_fw_layout(fw->data, fw->size, &layout) ||
+ if (fw->size != SQ2_VENUS_BYTES || sq2_fw_layout(fw->data, fw->size, &layout) ||
      qcom_mdt_get_size(fw) != layout.span)
   return -ENOEXEC;
  tfm = crypto_alloc_shash("sha256", 0, 0);

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 firmware = Path(sys.argv[1]).resolve()
 image = firmware.read_bytes()
 assert hashlib.sha256(image).hexdigest() == '4e93d34504da96320775476bbd509aa06f985b48fb781d4436c8eb812b929928'
-command = [sys.executable, str(ROOT / 'scripts/prepare-sq2-el2-preboot.py')]
+command = [sys.executable, str(ROOT / 'scripts/prepare-sq2-el2-preboot.py'), *sys.argv[2:]]
 # Independent golden hashes from the source of the deployed e3675e36… EFI.
 expected = {
     'Makefile': 'c53f0e135f62ed971d19637a27123c3756b00416469c122c279b641a4d638fab',

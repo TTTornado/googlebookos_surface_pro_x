@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Check the pinned firmware's early ARM MMU construction against no-TZ ranges."""
 from pathlib import Path
-import hashlib
+
 import struct
 import sys
 
 fw = Path(sys.argv[1]).read_bytes()
-assert hashlib.sha256(fw).hexdigest() == '4e93d34504da96320775476bbd509aa06f985b48fb781d4436c8eb812b929928'
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'scripts'))
+from venus_firmware import identify
+identify(fw)
 code = fw[0x4000:]
 # r4=CPA_END, r5=NONPIX_END, r6=NONPIX_START, r7=FW_END, in MiB.
 assert struct.unpack_from('<4I', code, 0x118) == (0xe00e102c, 0xe00e1030, 0xe00e1034, 0xe00e1024)

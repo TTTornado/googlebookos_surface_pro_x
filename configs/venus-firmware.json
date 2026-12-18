@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "baseline": "00042",
+  "profiles": {
+    "00042": {
+      "version": "VIDEO.IR.1.2-00042-PROD-1",
+      "bytes": 1159200,
+      "sha256": "4e93d34504da96320775476bbd509aa06f985b48fb781d4436c8eb812b929928",
+      "source": "downloads/venus-00042.mbn",
+      "url": "https://raw.githubusercontent.com/linux-surface/aarch64-firmware/9f07579ee64aba56419cfd0fbbca9f26741edc90/firmware/qcom/msft/surface/pro-x-sq2/qcvss8180.mbn"
+    },
+    "00079": {
+      "version": "VIDEO.IR.1.2-00079-PROD-2",
+      "bytes": 1142816,
+      "sha256": "891997ec156db83ca660359a30a7c139a923d9b9783ead523051816303614a68",
+      "source": "surface-prepared/surface-assets/firmware/qcom/msft/surface/pro-x/qcvss8180.mbn"
+    }
+  }
+}

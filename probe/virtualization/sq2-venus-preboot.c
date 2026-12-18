@@ -41,7 +41,7 @@ EFI_STATUS sq2_venus_prepare(void *dtb)
  status = fw_prepare(&venus, root, "qcom/venus-5.2/venus.mbn");
  root->Close(root);
  if (EFI_ERROR(status)) return status;
- if (venus.elf_size != 1159200) return EFI_SECURITY_VIOLATION;
+ if (venus.elf_size != SQ2_VENUS_IMAGE_BYTES) return EFI_SECURITY_VIOLATION;
  status = fw_check(&venus);
  if (EFI_ERROR(status)) return status;
  ZeroMem((void *)venus.metadata, 4 * EFI_PAGE_SIZE);

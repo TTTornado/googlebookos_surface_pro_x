@@ -4,7 +4,8 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-LIB = Path('/root/.cache/sq2-preboot-v15/external/dtc/libfdt')
+import sys
+LIB = Path(sys.argv[1]) if len(sys.argv) > 1 else Path('/root/.cache/sq2-preboot-v15/external/dtc/libfdt')
 
 
 def run(directory, name, code, fdt=False):
@@ -23,6 +24,8 @@ def run(directory, name, code, fdt=False):
 
 efi = (ROOT / 'probe/virtualization/sq2-venus-preboot.c').read_text()
 efi = '\n'.join(line for line in efi.splitlines() if not line.startswith('#include'))
+sys.path.insert(0, str(ROOT/'scripts'))
+from venus_firmware import PROFILES
 efi_prefix = r'''
 #include <assert.h>
 #include <stdint.h>
@@ -59,12 +62,12 @@ struct file {void (*Close)(struct file *);};
 static void close_file(struct file *f) {}
 static struct file file = {close_file};
 static EFI_FILE_HANDLE LibOpenRoot(int handle) {return &file;}
-static int bad_image, bad_metadata, init_fail, mem_fail, init_calls, mem_calls, flushes;
+static int bad_size, bad_image, bad_metadata, init_fail, mem_fail, init_calls, mem_calls, flushes;
 static UINT64 sq2_pas_result[4];
 static void fw_free(struct pil_fw *f) {free((void *)f->metadata); f->metadata=0;}
 static EFI_STATUS fw_prepare(struct pil_fw *f, EFI_FILE_HANDLE root,const char *name) {
  assert(!strcmp(name,"qcom/venus-5.2/venus.mbn"));
- f->elf_size=1159200; f->metadata=(uintptr_t)calloc(1,16384); assert(f->metadata); return 0;
+ f->elf_size=SQ2_VENUS_IMAGE_BYTES+bad_size; f->metadata=(uintptr_t)calloc(1,16384); assert(f->metadata); return 0;
 }
 static EFI_STATUS fw_check(struct pil_fw *f) {return bad_image;}
 static EFI_STATUS fw_load_metadata(struct pil_fw *f) {
@@ -85,7 +88,7 @@ efi_test = r'''
 static char src[4096] __attribute__((aligned(8))), dst[4096] __attribute__((aligned(8)));
 static void reset(void) {
  fw_free(&venus);memset(&venus,0,sizeof(venus));venus_dtb=NULL;
- venus_touched=venus_ready=FALSE;bad_image=bad_metadata=init_fail=mem_fail=0;
+ venus_touched=venus_ready=FALSE;bad_size=bad_image=bad_metadata=init_fail=mem_fail=0;
  init_calls=mem_calls=flushes=0;
  assert(!fdt_create_empty_tree(src,sizeof(src)));
  const char compatible[]="microsoft,surface-pro-x\0qcom,sc8180x";
@@ -101,6 +104,7 @@ int main(void) {
  assert(!sq2_venus_publish(dst));assert(venus_check_contract(dst,1));
  assert(!sq2_venus_publish(dst));assert(sq2_venus_prepare(src)==EFI_ACCESS_DENIED);
  reset();assert(sq2_venus_finish()==EFI_NOT_READY);assert(sq2_venus_publish(dst)==EFI_NOT_READY);
+ reset();bad_size=1;assert(sq2_venus_prepare(src)==EFI_SECURITY_VIOLATION);assert(!init_calls);
  reset();bad_metadata=1;assert(sq2_venus_prepare(src)==EFI_SECURITY_VIOLATION);assert(!init_calls);
  reset();bad_image=EFI_SECURITY_VIOLATION;assert(sq2_venus_prepare(src)==EFI_SECURITY_VIOLATION);
  for(int cell=0;cell<4;cell++) {
@@ -148,7 +152,7 @@ static int of_machine_is_compatible(const char *s) {return platform;}
 static int qcom_mdt_get_size(void *f) {return span;}
 static int normal,no_init,barriers,load_result;
 static int qcom_mdt_load(int *d,void *i,const char *n,int pas,void *cpu,uintptr_t phys,size_t size,void *reloc) {normal++;return load_result;}
-static int qcom_mdt_load_no_init(int *d,void *i,const char *n,int pas,void *cpu,uintptr_t phys,size_t size,void *reloc) {no_init++;return load_result;}
+static int qcom_mdt_load_no_init(int *d,void *i,const char *n,void *cpu,uintptr_t phys,size_t size,void *reloc) {no_init++;return load_result;}
 static void wmb(void) {barriers++;}
 '''
 linux_test = r'''
@@ -174,5 +178,7 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory(prefix='sq2-venus-preboot-') as temp:
     directory = Path(temp)
-    run(directory, 'efi', efi_prefix + efi + efi_test, True)
+    for name, pin in PROFILES.items():
+        define = f"#define SQ2_VENUS_IMAGE_BYTES {pin['bytes']}\n"
+        run(directory, 'efi'+name, define + efi_prefix + efi + efi_test, True)
     run(directory, 'linux', linux_prefix + linux + linux_test)

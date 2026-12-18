@@ -39,6 +39,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--kernel', type=Path, required=True, help='Explicit historical reference source tree; not a kernel compilation target')
     p.add_argument('--output', type=Path, required=True)
+    p.add_argument('--venus-firmware', type=Path, help='pin an explicit Venus image for --firmware-lease')
     p.add_argument('--firmware-lease', action='store_true',
                    help='compile PAS owner and SQ2 firmware dispatch (platform probe still blocked)')
     p.add_argument('--platform-entry', action='store_true',
@@ -549,6 +550,9 @@ def main():
                      'sq2_video_fw_layout.h', 'sq2_pil_mem_query.c', 'sq2-pil-region.h',
                      'venus-sq2-firmware.h', 'sq2-venus-no-tz.h'):
             shutil.copyfile(ROOT / 'probe/video' / name, args.output / name)
+        import venus_firmware
+        profile = venus_firmware.identify(args.venus_firmware.read_bytes()) if args.venus_firmware else venus_firmware.BASELINE
+        venus_firmware.configure_driver(args.output, profile)
         with (args.output / 'Makefile').open('a') as f:
             f.write('\nvenus-core-objs += sq2-venus-fw.o sq2_pil_mem_query.o\n'
                     'ccflags-y += -DSQ2_PIL_QUERY_LIBRARY -I$(srctree)/drivers/firmware\n')

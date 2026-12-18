@@ -61,6 +61,8 @@ P010_SUMS = 'etc/sq2-p010-renderer/SHA256SUMS'
 #     mov w8,#1; stur w8,[x29,#-228]; add x0,sp,#0x330;
 #     bl hidl_vec(); add x0,sp,#0x330
 # The bl stays at the exact same address; [sp,#144] has no other reader.
+OMX_RENDERER_TAG = b'SPX_OMX_RENDERER_MODE_1\0'
+OMX_RENDERER_NATIVE = OMX_RENDERER_TAG + bytes.fromhex('1100606f 00000000')
 OMX_INDEX_CHECK_OFFSET = 0x4d174
 OMX_INDEX_CHECK_BYTES = bytes.fromhex('29028052' '09ecad72')
 OMX_SWRENDER_OFFSET = 0x4d26c
@@ -205,13 +207,18 @@ def verify_native_omx(bodies):
     require(OMX_SERVICE in bodies, 'OMX HIDL payload missing: ' + OMX_SERVICE)
     service = bodies[OMX_SERVICE]
     aarch64_elf(service, OMX_SERVICE)
-    idx_end = OMX_INDEX_CHECK_OFFSET + len(OMX_INDEX_CHECK_BYTES)
-    end = OMX_SWRENDER_OFFSET + len(OMX_SWRENDER_BEFORE)
-    require(len(service) >= end and
-            service[OMX_INDEX_CHECK_OFFSET:idx_end] == OMX_INDEX_CHECK_BYTES,
-            'OMX RequiresSwRenderer index anchor mismatch')
-    require(service[OMX_SWRENDER_OFFSET:end] == OMX_SWRENDER_BEFORE,
-            'OMX service is not in RequiresSwRenderer=0 native ANW mode')
+    if OMX_RENDERER_TAG in service:
+        require(service.count(OMX_RENDERER_TAG) == 1 and OMX_RENDERER_NATIVE in service,
+                'Invalid or non-native OMX renderer mode')
+    else:
+        # Historical imports lack the source metadata and must match both known instructions.
+        idx_end = OMX_INDEX_CHECK_OFFSET + len(OMX_INDEX_CHECK_BYTES)
+        end = OMX_SWRENDER_OFFSET + len(OMX_SWRENDER_BEFORE)
+        require(len(service) >= end and
+                service[OMX_INDEX_CHECK_OFFSET:idx_end] == OMX_INDEX_CHECK_BYTES,
+                'OMX RequiresSwRenderer index anchor mismatch')
+        require(service[OMX_SWRENDER_OFFSET:end] == OMX_SWRENDER_BEFORE,
+                'OMX service is not in RequiresSwRenderer=0 native ANW mode')
     return {'omx_output': 'native-anw-surface',
             'omx_service_sha256': sha(service),
             'requires_sw_renderer': 0}
@@ -235,8 +242,12 @@ def validate_venus_dec_module(body):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ensure-venus-hooks', type=Path, required=True)
+    parser.add_argument('--venus-firmware', type=Path)
     args = parser.parse_args()
+    import venus_firmware as vf
+    profile = vf.identify(args.venus_firmware.read_bytes()) if args.venus_firmware else vf.BASELINE
     ensure_venus_source_hooks(args.ensure_venus_hooks)
+    vf.configure_driver(args.ensure_venus_hooks, profile)
 
 
 if __name__ == '__main__':

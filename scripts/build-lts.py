@@ -153,6 +153,9 @@ def compile_kernel(args, selected=None):
     validate_kernel_source(source, selected)
     if not args.core_only and args.external_sources is None:
         raise ValueError('Full baseline compilation requires --external-sources; use --core-only only for explicitly incomplete core outputs')
+    import venus_firmware as vf
+    venus_path = getattr(args, 'venus_firmware', None)
+    venus = vf.identify(venus_path.read_bytes()) if venus_path else vf.BASELINE
     external = external_manifest(args.external_sources, selected) if args.external_sources else None
     if external:
         external_root = args.external_sources.resolve()
@@ -215,7 +218,10 @@ def compile_kernel(args, selected=None):
                 # The preserved source archive copied raw probe/video/*.h over
                 # venus-sq2-core.h and venus-sq2-system-pm.h, dropping the PM
                 # core publish call and sq2_*_caps #include. Restore on copy.
-                run(label + '-venus-hooks', ['--ensure-venus-hooks', str(module_dir)],
+                hook_args = ['--ensure-venus-hooks', str(module_dir)]
+                if venus_path:
+                    hook_args.extend(['--venus-firmware', str(venus_path)])
+                run(label + '-venus-hooks', hook_args,
                     [sys.executable, str(ROOT / 'scripts/full_image_video.py')])
             options = ['M=' + str(module_dir)] + group.get('make_options', [])
             run(label + '-clean', options + ['clean'], prefix)
@@ -223,6 +229,8 @@ def compile_kernel(args, selected=None):
             for name, destination in group['modules'].items():
                 compiled = module_dir / name
                 body = compiled.read_bytes()
+                if name == 'venus-core.ko' and bytes.fromhex(venus['sha256']) not in body:
+                    raise ValueError('Compiled Venus module does not match selected firmware')
                 magic = re.findall(rb'(?:^|\x00)vermagic=([^\x00]+)', body)
                 if not body.startswith(b'\x7fELF') or not magic or any(m.split()[0].decode() != selected['kernel_release'] for m in magic):
                     raise ValueError('External module ABI mismatch: ' + name)
@@ -263,6 +271,7 @@ def compile_kernel(args, selected=None):
     report = {'operation': 'source-compilation', 'kernel_release': selected['kernel_release'],
               'source_compiled': True, 'device_written': False, 'hardware_tested': False,
               'accepted_baseline_replaced': False, 'external_runtime_overrides_integrated': bool(external),
+              'venus_firmware': venus['version'] if external else None,
               'external_modules': external_results, 'core_only': args.core_only,
               'input_config_sha256': None if getattr(args, 'build_only', False) else __import__('hashlib').sha256(config).hexdigest(),
               'files': hashes, 'commands': records,
@@ -406,6 +415,7 @@ def build_parser():
     build.add_argument('--resume-build', action='store_true', help='explicitly reuse an existing matching build directory/config')
     mode = build.add_mutually_exclusive_group()
     mode.add_argument('--core-only', action='store_true', help='explicit incomplete core compilation; excludes accepted external module overrides')
+    build.add_argument('--venus-firmware', type=Path, help='bind the external Venus driver to a pinned image (default 00042)')
     mode.add_argument('--external-sources', type=Path, help='relocatable source root for the mandatory external module manifest')
     base = commands.add_parser('prepare-base', help='prepare stock Android slices, framework files and ARM64 GRUB')
     base.add_argument('--downloads', type=Path, default=ROOT/'private/downloads')
@@ -413,6 +423,12 @@ def build_parser():
     base.add_argument('--download', action='store_true', help='fetch missing pinned files')
     import prepare_platform
     prepare_platform.arguments(commands.add_parser('prepare-platform', help='build native AOSP HALs from pinned inputs'), DEFAULT_PRIVATE)
+    import venus_firmware
+    venus = commands.add_parser('prepare-venus', help='stage a pinned Venus firmware for the kernel and PAS9 EFI')
+    venus.add_argument('--profile', choices=venus_firmware.PROFILES, required=True)
+    venus.add_argument('--download', action='store_true', help='fetch missing 00042 from its pinned upstream')
+    venus.add_argument('--inputs', type=Path, default=ROOT/'private')
+    venus.add_argument('--private-root', type=Path, default=DEFAULT_PRIVATE)
     import prepare_camera
     prepare_camera.arguments(commands.add_parser('prepare-camera', help='build camera inputs with Quest 2 v77 libraries'), DEFAULT_PRIVATE)
     return parser
@@ -425,7 +441,10 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        if args.operation == 'prepare-camera':
+        if args.operation == 'prepare-venus':
+            from venus_firmware import stage
+            report = stage(args.inputs, args.private_root, args.profile, args.download)
+        elif args.operation == 'prepare-camera':
             from prepare_camera import prepare
             report = prepare(args)
         elif args.operation == 'prepare-platform':

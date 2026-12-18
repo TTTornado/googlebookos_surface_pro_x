@@ -13,8 +13,7 @@ from pathlib import Path
 import io
 import tarfile
 import subprocess
-import hashlib
-import struct
+import venus_firmware
 
 ROOT = Path(__file__).resolve().parents[1]
 PIN = '8e4d9e676a3b3afe136cda9b953a2139ff1a32d0'
@@ -24,26 +23,16 @@ p.add_argument('--source', type=Path, default=ROOT/'upstream/qebspil')
 p.add_argument('--dtc-source', type=Path, help='explicit pinned dtc checkout instead of nested submodule')
 p.add_argument('--gnu-efi-source', type=Path, help='explicit pinned gnu-efi checkout instead of nested submodule')
 p.add_argument('--venus-firmware', type=Path,
-               help='enable the deployed PAS9 metadata handoff using the pinned private Venus image')
+               help='enable PAS9 metadata handoff for a pinned Venus image')
 a = p.parse_args()
 # Validate before creating a candidate. Generated firmware metadata stays private.
 venus_metadata = None
 if a.venus_firmware:
     image = a.venus_firmware.read_bytes()
-    if len(image) != 1159200 or hashlib.sha256(image).hexdigest() != '4e93d34504da96320775476bbd509aa06f985b48fb781d4436c8eb812b929928':
-        p.error('Venus firmware does not match the validated SQ2 image')
-    phoff = struct.unpack_from('<I', image, 28)[0]
-    phentsize, phnum = struct.unpack_from('<HH', image, 42)
-    assert image[:7] == b'\x7fELF\x01\x01\x01' and phentsize == 32
-    assert phoff + phentsize * phnum <= len(image)
-    metadata = bytearray()
-    for index in range(phnum):
-        kind, offset, _, _, size, _, _, _ = struct.unpack_from('<8I', image, phoff + index * phentsize)
-        if kind == 0 and size:
-            assert offset + size <= len(image)
-            metadata.extend(image[offset:offset + size])
-    assert 0 < len(metadata) <= 16384
-    venus_metadata = bytes(metadata)
+    try:
+        venus_metadata = venus_firmware.metadata(image)
+    except ValueError as exc:
+        p.error(str(exc))
 src = a.source.resolve()
 # Use the fixed source tree, including exact submodule revisions, without
 # carrying Windows-only .git paths into the Linux build.
@@ -229,7 +218,8 @@ if venus_metadata is not None:
     edit('Makefile', '\tsrc/sq2-preboot-rmtfs.o \\',
          '\tsrc/sq2-preboot-rmtfs.o \\\n\tsrc/sq2-venus-preboot.o \\')
     (a.output / 'src/sq2-venus-preboot.c').write_bytes(
-        (ROOT / 'probe/virtualization/sq2-venus-preboot.c').read_bytes().replace(b'\r\n', b'\n'))
+        (ROOT / 'probe/virtualization/sq2-venus-preboot.c').read_bytes().replace(b'\r\n', b'\n')
+        .replace(b'SQ2_VENUS_IMAGE_BYTES', str(len(image)).encode()))
     (a.output / 'src/sq2-venus-metadata.h').write_text(
         'static const unsigned char sq2_venus_metadata[16384] = {\n' +
         ','.join(hex(byte) for byte in venus_metadata) + '\n};\n')
