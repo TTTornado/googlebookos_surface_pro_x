@@ -627,36 +627,11 @@ class RescueInitPipelineIntegrationTests(unittest.TestCase):
     def test_full_init_pipeline_preserves_all_anchors_and_syntax(self):
         """Verify rescue install composes cleanly with camera, sensors, typec, anonymous, and disk_image."""
         init_src = (ROOT / 'probe/test2/init-googlebook-native').read_bytes().replace(b'\r\n', b'\n')
-        # Add the lines present in the real 6.18 runtime init (qti-system-display-stage, el2-terminal, radio, modules.dep.bb).
-        init_src = init_src.replace(
-            b'modprobe af_key >> /logs/module-load.txt 2>&1 || fail af-key-module\n',
-            b'rm -f /lib/modules/"$(uname -r)"/modules.dep.bb\n'
-            b'modprobe af_key >> /logs/module-load.txt 2>&1 || fail af-key-module\n',
-            1,
-        )
-        init_src = init_src.replace(
-            b'exec > /dev/console 2>&1\n',
-            b'if grep -qw "sq2.el2=1" /proc/cmdline; then\n'
-            b' el2-terminal-autostart > /logs/el2-terminal-autostart.txt 2>&1 &\nfi\n'
-            b'exec > /dev/console 2>&1\n',
-            1,
-        )
-        init_src = init_src.replace(
-            b'apply-device-info > /logs/device-info.txt 2>&1 || fail device-info\n',
-            b'qti-system-display-stage > /logs/qti-system-display.txt 2>&1 || fail qti-system-display\n'
-            b'el2-terminal-stage > /logs/el2-terminal.txt 2>&1 || fail el2-terminal-stage\n'
-            b'radio-stage > /logs/radio-stage.txt 2>&1 || fail radio-stage\n'
-            b'apply-device-info > /logs/device-info.txt 2>&1 || fail device-info\n',
-            1,
-        )
-        init_src = init_src.replace(b'exec native-handoff /newroot', full_image.HOOK + b'exec native-handoff /newroot', 1)
-
         fake_elf = b'\x7fELF\x02\x01' + b'\0' * 12 + (183).to_bytes(2, 'little') + b'\0' * 44
         fake_typec_ko = fake_elf + b'parmtype=boot_storage_ports:uint\0spx_boot_handoff=1\0'
 
         bodies = {
             'init': init_src,
-            'bin/apply-single-user': b'#!/bin/sh\n',
             'bin/dropbear': fake_elf,
             'bin/start-ssh': b'#!/bin/sh\n',
             'etc/shadow': b'root:OldLabShadowHash:0:0:99999:7:::\n',
@@ -724,6 +699,10 @@ class RescueInitPipelineIntegrationTests(unittest.TestCase):
         self.assertIn(b'if [ "$rescue" = 0 ]; then', final_init)
         self.assertIn(b'/bin/spx-peripheral-boot > /logs/peripheral-boot.txt 2>&1 &', final_init)
         self.assertNotIn(b'wifi-services > /logs/wifi-services-startup.txt 2>&1\n', final_init)
+        for command in (b'lte-framework-boot >', b'video-runtime-framework-boot >'):
+            self.assertEqual(final_init.count(command), 1)
+            self.assertLess(final_init.index(b'/bin/spx-rescue-session || true'), final_init.index(command))
+            self.assertLess(final_init.index(command), final_init.index(b'exec native-handoff /newroot'))
         self.assertIn(b'/bin/spx-rescue-session || true', final_init)
         self.assertIn(b'. /bin/spx-rescue-handoff', final_init)
         # Disk discovery runs AFTER spx-typec-early and BEFORE async peripheral bring-up

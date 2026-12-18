@@ -4,8 +4,8 @@ set -eu
 case " $(cat /proc/cmdline) " in *' sq2.el2=experimental '*|*' sq2.el2=1 '*) ;; *) exit 0;; esac
 # Preserve the normal hardware-decoder path in the full Android candidate.
 case " $(cat /proc/cmdline) " in *' sq2.video=0 '*) exit 1;; esac
-test -f /etc/sq2-video-native/venus-core.ko
-test -f /etc/sq2-video-native/venus-dec.ko
+modprobe -D venus-core >/dev/null
+modprobe -D venus-dec >/dev/null
 test -c /dev/kvm
 test -c /dev/vhost-vsock
 # Netd creates the upstream clsact qdisc before Terminal starts.

@@ -83,7 +83,7 @@ else
 fi
 
 # 4. Peripheral input / power / RTC / virtual network modules.
-for m in spi-geni-qcom spi-hid surface_battery surface_charger rtc-surface tun dummy; do
+for m in spi-geni-qcom spi-hid surface_battery surface_charger rtc-surface tun; do
     timeout 15 modprobe "$m" >> "$LOGS_DIR/module-load.txt" 2>&1 || true
 done
 timeout 5 hwclock -s -u >> "$LOGS_DIR/module-load.txt" 2>&1 || true

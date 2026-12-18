@@ -12,6 +12,23 @@ for n in $(seq 1 240); do
     if [ "$(timeout 3 nsenter -t 1 -m -r -- /system/bin/getprop sys.boot_completed 2>/dev/null || true)" = 1 ]; then break; fi
     sleep 1
 done
-test "$(timeout 3 nsenter -t 1 -m -r -- /system/bin/getprop sys.boot_completed)" = 1
-test "$(timeout 3 nsenter -t 1 -m -r -- /system/bin/getprop init.svc.sq2-c2-experimental)" = running
-exec /bin/video-decoder-lab-start
+/bin/video-decoder-lab-start
+# Publish only capabilities reported by the running decoder before starting OMX.
+timeout 15 nsenter -t 1 -m -r -- /system/bin/sh <<'ANDROID'
+set -eu
+xml=/vendor/etc/media_codecs_quest2_omx.xml
+LD_LIBRARY_PATH=/vendor/etc/sq2-omx/lib64:/system/lib64:/vendor/lib64 \
+    /vendor/bin/hw/quest2-omx-service --print-capabilities-xml > "$xml.next"
+grep -q '<MediaCodec ' "$xml.next"
+mv "$xml.next" "$xml"
+cp "$xml" /vendor/etc/sq2-omx/media_codecs.xml
+setprop ctl.start sq2-omx
+ANDROID
+for n in $(seq 1 30); do
+    if [ "$(timeout 3 nsenter -t 1 -m -r -- /system/bin/getprop init.svc.sq2-omx)" = running ]; then
+        exec timeout 5 nsenter -t 1 -m -r -- /system/bin/setprop ctl.restart media
+    fi
+    sleep 1
+done
+echo SQ2_OMX_START_TIMEOUT >&2
+exit 1

@@ -1013,6 +1013,55 @@ def install_userdata_growth(records, bodies, compiled_resize=None):
     for name in ('resize-userdata-partition','grow-image-userdata','surface-swap-boot'):
         records['bin/'+name]=new_record(0o100755)
 
+def install_kernel_modules(records, bodies, compiled, typec=None, sensors=None, camera=None):
+    release = policy()['kernel_release']
+    stage = compiled/'modules-stage'
+    modules = stage/'lib/modules'/release
+    from runtime_boot import module_index
+    by_name = module_index(modules, release)
+    for name in ('af_key.ko', 'fuse.ko', 'qcom_tsens.ko', 'msm.ko',
+                 'videocc-sm8150.ko', 'sq2_hfi_overlay.ko', 'ipa_sq2_lab.ko', 'rmnet.ko'):
+        require(name in by_name, 'Required boot module not built: '+name)
+    # Replace ALL effective module copies, including private overlay copies,
+    # never silently retain parent modules with the same version string.
+    from full_image_video import validate_venus_core_module, validate_venus_dec_module
+    require('venus-core.ko' in by_name, 'Required Venus core module not built')
+    validate_venus_core_module(by_name['venus-core.ko'].read_bytes())
+    require('venus-dec.ko' in by_name, 'Required Venus decoder module not built')
+    validate_venus_dec_module(by_name['venus-dec.ko'].read_bytes())
+    for name in list(bodies):
+        if name.startswith('lib/modules/'):
+            # Replace the whole tree, including stale depmod indexes and old paths.
+            del bodies[name]
+            records.pop(name, None)
+            continue
+        if name.endswith('.ko'):
+            if typec and name.startswith('etc/spx-typec/'):
+                continue  # Replaced by modules rebuilt against this Image below.
+            if sensors and name.startswith('etc/spx-sensors/modules/'):
+                continue  # Replaced by freshly built sensor modules below.
+            if camera and name.startswith('etc/spx-camera/modules/'):
+                continue  # Replaced below by modules built against this kernel.
+            require(Path(name).name in by_name, 'Required runtime module not built: '+name)
+            bodies[name] = by_name[Path(name).name].read_bytes()
+    for path in sorted(modules.rglob('*')):
+        if path.name == 'modules.dep.bb' or not path.is_file() or path.is_symlink():
+            continue
+        name = path.relative_to(stage).as_posix()
+        bodies[name] = path.read_bytes()
+        records[name] = new_record(0o100644)
+
+    # Resolve the final paths only after the matching kernel has been installed.
+    ipa = 'lib/firmware/qcom/sc8180x/sq2/ipa_fws.elf'
+    if ipa in bodies:
+        entries = [ipa, 'etc/sq2-lte/sq2-rmnet-create']
+        entries.extend(by_name[name].relative_to(stage).as_posix()
+                       for name in ('ipa_sq2_lab.ko', 'rmnet.ko'))
+        listing = 'etc/sq2-lte/runtime.sha256'
+        bodies[listing] = ''.join(f'{_sha256(bodies[path])}  {path}\n' for path in entries).encode()
+        records[listing] = new_record(0o100644)
+
+
 def assemble_runtime(private, output, compiled=None, graphics='hybrid', camera=None, sensors=None, anonymous=False,
                      runtime_replacements=None, graphics_inputs=None, suspend=None, compiled_helpers=None, typec=None, gnss=None, face=None,
                      ota_version=None, source_commit=None, super_sha256='', vendor_build_prop=None,
@@ -1028,36 +1077,7 @@ def assemble_runtime(private, output, compiled=None, graphics='hybrid', camera=N
         bodies['etc/googlebook-security/build.prop'] = adapt_vendor_build_prop(vendor_build_prop)
         records.setdefault('etc/googlebook-security/build.prop', new_record(0o100644))
     if compiled:
-        release = policy()['kernel_release']
-        stage = compiled/'modules-stage'
-        modules = stage/'lib/modules'/release
-        by_name = {}
-        for path in modules.rglob('*.ko'):
-            require(path.name not in by_name, 'Ambiguous freshly built module: '+path.name)
-            by_name[path.name] = path
-        # Replace ALL effective module copies, including private overlay copies,
-        # never silently retain parent modules with the same version string.
-        from full_image_video import validate_venus_core_module, validate_venus_dec_module
-        require('venus-core.ko' in by_name, 'Required Venus core module not built')
-        validate_venus_core_module(by_name['venus-core.ko'].read_bytes())
-        require('venus-dec.ko' in by_name, 'Required Venus decoder module not built')
-        validate_venus_dec_module(by_name['venus-dec.ko'].read_bytes())
-        for name in list(bodies):
-            if name.endswith('.ko'):
-                if typec and name.startswith('etc/spx-typec/'):
-                    continue  # Replaced by modules rebuilt against this Image below.
-                if sensors and name.startswith('etc/spx-sensors/modules/'):
-                    continue  # Replaced by freshly built sensor modules below.
-                if camera and name.startswith('etc/spx-camera/modules/'):
-                    continue  # Replaced below by modules built against this kernel.
-                require(Path(name).name in by_name, 'Required runtime module not built: '+name)
-                bodies[name] = by_name[Path(name).name].read_bytes()
-        for path in modules.rglob('*'):
-            if not path.is_file() or path.is_symlink():
-                continue
-            name = path.relative_to(stage).as_posix()
-            bodies[name] = path.read_bytes()
-            records[name] = new_record(0o100644)
+        install_kernel_modules(records, bodies, compiled, typec, sensors, camera)
     for name, body in (runtime_replacements or {}).items():
         require(name in bodies, 'Unknown runtime replacement: '+name)
         bodies[name] = body
@@ -1253,6 +1273,9 @@ def assemble_runtime(private, output, compiled=None, graphics='hybrid', camera=N
         source_commit=source_commit,
         super_sha256=super_sha256,
     )
+    if (runtime/'RUNTIME.json').is_file():
+        from runtime_boot import verify_services
+        verify_services(records, bodies.__getitem__)
     # Add parent directory records for every newly installed module/index.
     for name in list(bodies):
         for parent in Path(name).parents:

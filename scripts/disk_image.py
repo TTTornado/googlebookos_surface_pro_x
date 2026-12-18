@@ -552,6 +552,9 @@ def optimize_boot_init(init):
         b'        timeout 15 modprobe "$m" >> /logs/module-load.txt 2>&1\n'
         b"    done\n"
     )
+    # Older imported trees also attempted to load CONFIG_DUMMY=n.
+    if b'rtc-surface tun dummy; do' not in init:
+        pre_disk_peripherals = pre_disk_peripherals.replace(b'tun dummy;', b'tun;')
     require(init.count(pre_disk_peripherals) == 1, 'Unknown pre-disk peripheral block')
     init = init.replace(pre_disk_peripherals, fast_keyboard_only, 1)
 

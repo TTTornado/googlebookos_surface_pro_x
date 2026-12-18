@@ -442,6 +442,8 @@ def build_parser():
     mode.add_argument('--router-only', action='store_true')
     mode.add_argument('--el2-inputs', type=Path, help='directory with el2launch.efi and kernel-options.txt')
     efi.add_argument('--use-paired-tcb', action='store_true', help='explicitly stage signed tcblaunch.exe from --el2-inputs instead of surface-prepared')
+    import prepare_runtime
+    prepare_runtime.arguments(commands.add_parser('prepare-runtime', help='build components and assemble a partial runtime base'))
     return parser
 
 
@@ -455,6 +457,9 @@ def main(argv=None):
         if args.operation == 'prepare-venus':
             from venus_firmware import stage
             report = stage(args.inputs, args.private_root, args.profile, args.download)
+        elif args.operation == 'prepare-runtime':
+            from prepare_runtime import prepare
+            report = prepare(args)
         elif args.operation == 'prepare-firmware':
             from prepare_firmware import prepare
             report = prepare(args.private_root.resolve(), args.inputs.resolve())

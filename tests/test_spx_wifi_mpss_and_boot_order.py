@@ -73,9 +73,12 @@ class WifiMpssFirmwareTests(unittest.TestCase):
         staged = ROOT / "private/build-inputs/wifi-mpss/qcmpss8180_nm.mbn"
         if not staged.is_file():
             self.skipTest("private wifi-mpss firmware not staged")
-        meta = self.fw_mod.validate_wifi_mpss_bytes(
-            staged.read_bytes(), require_known_sha256=True
-        )
+        meta = self.fw_mod.validate_wifi_mpss_bytes(staged.read_bytes())
+        # The Microsoft recovery export differs from the 10400.4.78.0 CAB.
+        self.assertIn(meta["sha256"], {
+            self.fw_mod.KNOWN_WIFI_MPSS_SHA256,
+            "2152816789c4b45c6687aac92d0d3d997197fb41bd1818d6af92bee135457975",
+        })
         self.assertEqual(meta["bytes"], 5217520)
         self.assertEqual(meta["span"], 0x3000000)
 

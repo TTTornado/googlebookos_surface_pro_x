@@ -7,6 +7,10 @@ chmod 700 /var/lib/tqftpserv
 for f in modem_fs1 modem_fs2 modem_fsc modem_fsg modem_tuning modem_tunning modem_tng modem_study; do
     dd if=/dev/zero of="/run/rmtfs/$f" bs=1048576 count=2 2>/dev/null
 done
+# Seed the per-unit RAM copy before the first modem firmware request.
+if lte-unit-guard; then
+    lte-unit-seed || echo LTE_UNIT_SEED_FAILED >&2
+fi
 qrtr-ns -f > /logs/qrtr-ns.txt 2>&1 &
 sleep 1
 timeout 30 modprobe qcom_q6v5_pas > /logs/remoteproc-load.txt 2>&1
@@ -15,7 +19,7 @@ sleep 2
 pd-mapper > /logs/pd-mapper.txt 2>&1 &
 tqftpserv > /logs/tqftpserv.txt 2>&1 &
 sleep 1
-# -o uses RAM files; -r prevents storage writes; -s starts the modem remoteproc.
-rmtfs -r -o /run/rmtfs -s -v > /logs/rmtfs.txt 2>&1 &
+# The paired EL2 boot path already owns the modem. Do not restart it.
+el2-rmtfs-start > /logs/rmtfs.txt 2>&1 &
 sleep 3
 ps > /logs/wifi-services.txt

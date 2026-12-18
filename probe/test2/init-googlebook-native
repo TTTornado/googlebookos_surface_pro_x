@@ -23,27 +23,19 @@ grep -q 'sq2.native=ssd-smoke' /proc/cmdline && ssd_smoke=1
 grep -q 'sq2.rescue=1' /proc/cmdline && rescue=1
 grep -q 'sq2.debug=1' /proc/cmdline && debug=1
 if [ "$rescue" = 1 ] || [ "$smoke" = 1 ] || [ "$ssd_smoke" = 1 ]; then debug=1; fi
-if ! grep -q 'sq2.storage=nvme' /proc/cmdline; then
-    ls /sys/class/block/nvme* >/dev/null 2>&1 && fail 'Internal NVMe was enumerated without authorization'
-fi
-if [ "$ssd" = 1 ]; then
-    . /bin/prepare-native-ssd
-elif [ "$smoke" = 0 ]; then
-    for n in $(seq 1 45); do [ -b /dev/sda2 ] && break; sleep 1; done
-    test "$(cat /sys/class/block/sda/size)" = 61440000 || fail USB-size
-    test "$(cat /sys/bus/usb/devices/1-1/serial)" = FC2425D40C3E1 || fail USB-serial
-    blkid /dev/sda1 | grep -q 9CF3-A1A5 || fail ESP-UUID
-    blkid /dev/sda2 | grep -q 3AF5-9B65 || fail DATA-UUID
-    mkdir -p /media/esp /media/data
-    mount -t vfat -o sync /dev/sda1 /media/esp || fail ESP-mount
-    test -f /media/esp/SQ2-PROBE-MEDIA.txt || fail media-marker
-    mount -t exfat -o ro /dev/sda2 /media/data || fail DATA-mount
-else
+# All physical image boots use runtime layout discovery, not lab media identity.
+if [ "$smoke" = 1 ]; then
     mkdir -p /media/esp
     mount -t vfat -o sync /dev/vdg /media/esp || fail smoke-log-disk
+else
+    ssd=1
+    . /bin/prepare-native-ssd
 fi
 bootid=$(cat /proc/sys/kernel/random/boot_id)
 # Normal-boot helper output stays in initramfs RAM, without synchronous ESP I/O.
+if grep -qw "sq2.el2=1" /proc/cmdline; then
+ el2-terminal-autostart > /logs/el2-terminal-autostart.txt 2>&1 &
+fi
 exec > /dev/console 2>&1
 echo "SQ2_GOOGLEBOOK_NATIVE_PREP bootid=$bootid" | tee /logs/status.txt
 echo 'System images read-only; provisioned system disk selected; original Android init will become PID 1.' | tee -a /logs/status.txt
@@ -53,6 +45,7 @@ if [ "$debug" = 1 ]; then
 fi
 # Android BPF stats uses closing a PF_KEY socket as an RCU synchronization.
 # Load our matching module before Android's donor module loader takes over.
+rm -f /lib/modules/"$(uname -r)"/modules.dep.bb
 modprobe af_key >> /logs/module-load.txt 2>&1 || fail af-key-module
 # vold needs FUSE before it creates the emulated storage volumes. Loading it
 # after boot leaves those volumes UNMOUNTABLE until the framework retries.
@@ -61,7 +54,7 @@ test -c /dev/fuse || fail fuse-device
 chmod 0666 /dev/fuse || fail fuse-device-permissions
 if [ "$smoke" = 0 ] && [ "$ssd_smoke" = 0 ]; then
     # SQ2_TSENS_V1: matching module before Android's incompatible donor loader.
-    if ! insmod /lib/modules/6.3.8-sq2-android1/kernel/drivers/thermal/qcom/qcom_tsens.ko >> /logs/module-load.txt 2>&1; then
+    if ! modprobe qcom_tsens >> /logs/module-load.txt 2>&1; then
         # The high-frequency experiment must not boot without its sensor driver.
         if [ -d /sys/firmware/devicetree/base/soc@0/gpu@2c00000/opp-table/opp-661000000 ]; then
             fail gpu-tsens-module
@@ -69,7 +62,7 @@ if [ "$smoke" = 0 ] && [ "$ssd_smoke" = 0 ]; then
     fi
     # SQ2_CPUFREQ_V1: matching hardware driver before Android starts.
     cpu-frequency-start > /logs/cpu-frequency.txt 2>&1 || echo 'SQ2_CPUFREQ_NOT_READY: see RAM log'
-    for m in hid_multitouch surface_aggregator surface_aggregator_registry surface_aggregator_hub surface_hid_core surface_hid spi-geni-qcom spi-hid surface_battery surface_charger rtc-surface tun dummy; do
+    for m in hid_multitouch surface_aggregator surface_aggregator_registry surface_aggregator_hub surface_hid_core surface_hid spi-geni-qcom spi-hid surface_battery surface_charger rtc-surface tun; do
         timeout 15 modprobe "$m" >> /logs/module-load.txt 2>&1
     done
     timeout 5 hwclock -s -u >> /logs/module-load.txt 2>&1
@@ -114,6 +107,10 @@ if [ -d /etc/googlebook-security ]; then
     apply-security-overlay > /logs/security-overlay.txt 2>&1 || fail security-overlay
     cat /logs/security-overlay.txt | tee -a /logs/status.txt
 fi
+quest2-hidl-stage > /logs/hidl-stage.txt 2>&1 || fail hidl-stage
+qti-system-display-stage > /logs/qti-system-display.txt 2>&1 || fail qti-system-display
+el2-terminal-stage > /logs/el2-terminal.txt 2>&1 || fail el2-terminal-stage
+radio-stage > /logs/radio-stage.txt 2>&1 || fail radio-stage
 apply-device-info > /logs/device-info.txt 2>&1 || fail device-info
 resource-monitor-start > /logs/resource-monitor.txt 2>&1 || echo 'SQ2_RESOURCE_MONITOR_NOT_READY: see RAM log'
 cp /etc/android-native-test-policy /newroot/debug_ramdisk/precompiled_sepolicy
@@ -127,6 +124,7 @@ on early-init
     setprop init.svc_debug.no_fatal.keystore2 true
 RC
 mount --bind /newroot/debug_ramdisk/keystore2.rc /newroot/system/etc/init/keystore2.rc || fail keystore-debug-overlay
+sq2-p010-renderer-stage > /logs/p010-renderer-stage.txt 2>&1 || fail p010-renderer-stage
 if [ "$ssd" = 1 ]; then
     # The port pins factory slot A and Surface-specific EFI payloads. The mica
     # OTA installer cannot update these consistently; omit its init service.
@@ -191,6 +189,8 @@ if [ "$smoke" = 0 ] && [ "$ssd_smoke" = 0 ]; then
     if [ "$debug" = 0 ] && ! grep -q 'sq2.ssh=0' /proc/cmdline; then
         ssh-framework-boot > /logs/ssh-framework-boot.txt 2>&1 &
     fi
+    lte-framework-boot > /logs/lte-framework-boot.txt 2>&1 &
+    video-runtime-framework-boot > /logs/video-runtime-boot.txt 2>&1 &
     page-mode-notification-setup > /logs/page-mode-notification-setup.txt 2>&1 &
     if [ -x /bin/touch-calibration-boot ]; then
         touch-calibration-boot > /logs/touch-calibration-boot.txt 2>&1 &

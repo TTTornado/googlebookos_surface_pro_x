@@ -24,24 +24,25 @@ class BootSelection(unittest.TestCase):
             self.assertNotEqual(subprocess.run(['sh','-c',script]).returncode, 0)
 
 
-    def test_stages_ipa_firmware_into_persistent_firmware_dir(self):
-        text = (ROOT/'probe/lte/lte-framework-boot').read_text()
-        start = text.index('persist_fw=')
-        end = text.index('# The kernel resolves firmware', start)
-        block = text[start:end]
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            src = base/'src'
-            fw_src = src/'firmware/qcom/sc8180x/sq2/ipa_fws.elf'
-            fw_src.parent.mkdir(parents=True)
-            fw_src.write_bytes(b'IPA_FW_TEST_PAYLOAD')
-            persist = base/'sq2-firmware'
-            persist.mkdir()
-            script = f'set -eu\nsrc={src}\nSQ2_LTE_PERSIST_FW_DIR={persist}\n' + block
-            subprocess.run(['sh', '-c', script], check=True)
-            staged = persist/'qcom/sc8180x/sq2/ipa_fws.elf'
-            self.assertTrue(staged.is_file())
-            self.assertEqual(staged.read_bytes(), b'IPA_FW_TEST_PAYLOAD')
+    def test_uses_retained_firmware_and_kernel_modules(self):
+        boot = (ROOT/'probe/lte/lte-framework-boot').read_text()
+        gpu = (ROOT/'probe/test2/prepare-native-gpu').read_text()
+        self.assertIn('cp -a /lib/firmware/. "$dest/"', gpu)
+        self.assertIn('/debug_ramdisk/sq2-firmware/qcom/sc8180x/sq2/ipa_fws.elf', boot)
+        self.assertNotIn('/sys/module/firmware_class/parameters/path', boot)
+        self.assertLess(boot.index('test -f /run/lte-unit-seeded'), boot.index('modprobe ipa_sq2_lab'))
+        self.assertLess(boot.index('modprobe ipa_sq2_lab'), boot.index('modprobe rmnet'))
+        self.assertNotIn('insmod ', boot)
+
+    def test_seed_precedes_modem_and_skips_wifi_only(self):
+        source = (ROOT/'probe/test2/wifi-services').read_text()
+        block = source[source.index('if lte-unit-guard;'):source.index('qrtr-ns -f')]
+        self.assertLess(source.index('lte-unit-seed'), source.index('el2-rmtfs-start'))
+        for allowed, expected in ((0, 'seed'), (1, '')):
+            script = 'lte-unit-guard() { return %s; }\nlte-unit-seed() { echo seed; }\n' % allowed
+            output = subprocess.check_output(['bash', '-c', script+block], text=True)
+            self.assertEqual(output.strip(), expected)
+
 
 if __name__ == '__main__':
     unittest.main()
