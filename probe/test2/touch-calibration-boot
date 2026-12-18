@@ -79,6 +79,24 @@ display_is_on() {
     [ "$_dio_found" = 0 ]
 }
 android() { timeout "${ANDROID_COMMAND_TIMEOUT:-15}" nsenter -t 1 -m -r -- /system/bin/"$@"; }
+# These helpers are packaged independently. Keep the identity checks identical.
+is_foreground_user() {
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    _ifu_current="$(android cmd activity get-current-user 2>/dev/null)" || return 1
+    [ "$_ifu_current" = "$1" ]
+}
+
+is_admin_user() {
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    # Require a successful query and exactly one matching UserInfo record.
+    # Check FLAG_ADMIN (0x2) on the hexadecimal 32-bit flags, never the user ID.
+    _iau_users="$(android cmd user list 2>/dev/null)" || return 1
+    _iau_flags="$(printf '%s\n' "$_iau_users" | sed -n "s/^[[:space:]]*UserInfo{$1:[^{}]*:\\([0-9a-fA-F][0-9a-fA-F]*\\)}\\([[:space:]].*\\)\\{0,1\\}$/\\1/p")" || return 1
+    case "$_iau_flags" in
+        ''|*[!0-9a-fA-F]*|?????????*) return 1 ;;
+    esac
+    [ $(( 0x$_iau_flags & 2 )) -ne 0 ]
+}
 tool=/bin/touch-calibration-profile
 boot_wait_max="${SPX_TOUCH_BOOT_WAIT_MAX:-0}"
 boot_waited=0
@@ -248,12 +266,15 @@ case "$user" in ''|*[!0-9]*) exit 1;; esac
 pkg=org.surface.touchcalibration.unified
 apk=/etc/sq2-touch-calibration/wizard.apk
 installed=$(android pm path "$pkg" 2>/dev/null | sed -n 's/^package://p' | head -n 1)
-if [ "$installed" = "/vendor/app/SurfaceTouchCalibration/SurfaceTouchCalibration.apk" ] && [ -f "/proc/1/root$installed" ]; then
+user_installed=$(android pm path --user "$user" "$pkg" 2>/dev/null | sed -n 's/^package://p' | head -n 1)
+if [ "$user_installed" = "/vendor/app/SurfaceTouchCalibration/SurfaceTouchCalibration.apk" ] && [ -f "/proc/1/root$user_installed" ]; then
     echo 'Success (preinstalled vendor app)' > /logs/touch-calibration-install.txt
     touch /run/sq2-calibration-apk-installed
-elif [ -e /run/sq2-calibration-apk-installed ] && [ -n "$installed" ] && [ -f "/proc/1/root$installed" ]; then
+elif [ -e /run/sq2-calibration-apk-installed ] && [ -n "$user_installed" ] && [ -f "/proc/1/root$user_installed" ]; then
     # Install once each boot; helper restarts must not close calibration.
     echo 'Success (installed this boot)' > /logs/touch-calibration-install.txt
+elif [ -n "$installed" ] && [ -z "$user_installed" ] && ANDROID_COMMAND_TIMEOUT=60 android pm install-existing --user "$user" "$pkg" >> /logs/touch-calibration-install.txt 2>&1; then
+    touch /run/sq2-calibration-apk-installed
 else
     install_ok=0
     : > /logs/touch-calibration-install.txt
@@ -281,30 +302,28 @@ fi
 android pm disable-user --user "$user" org.surface.touchcalibration > /logs/touch-calibration-legacy-hidden.txt 2>&1 || true
 files=/proc/1/root/data/user_de/$user/$pkg/files
 if [ -d "$files" ] && [ ! -L "$files" ]; then rm -f "$files/request" "$files"/.bridge-*; fi
-if [ "$valid" = 0 ] && [ ! -e "$store/$device.prompted" ] && [ ! -f "$noise_saved" ] && [ ! -e "$noise_saved.disabled" ] && [ ! -f "$tap_saved" ] && [ ! -e /run/touch-disabled ]; then
-    # Wait for first-boot provisioning & HOME settlement so the wizard is never
-    # blocked by OOBE or immediately buried by a late HOME launch.
-    if [ -x /bin/surface-first-boot ]; then
-        for n in $(seq 1 120); do
-            [ -e /run/spx-first-boot-ready ] && break
-            sleep 1
-        done
-    fi
+if grep -qw 'sq2\.calibration_autolaunch=1' /proc/cmdline 2>/dev/null && [ "$valid" = 0 ] && [ ! -e "$store/$device.prompted" ] && [ ! -f "$noise_saved" ] && [ ! -e "$noise_saved.disabled" ] && [ ! -f "$tap_saved" ] && [ ! -e /run/touch-disabled ]; then
+    _oobe_ready=0
     for n in $(seq 1 60); do
         _prov=$(android settings get global device_provisioned 2>/dev/null | tr -d '\r\n' || true)
         _setup=$(android settings --user "$user" get secure user_setup_complete 2>/dev/null | tr -d '\r\n' || true)
-        [ "$_prov" != 0 ] && [ "$_setup" != 0 ] && break
-        sleep 1
-    done
-    # Nonblocking onboarding: never dismiss the lock screen or modify credentials.
-    : > /logs/touch-calibration-launch.txt
-    for attempt in 1 2 3; do
-        if android am start -W --user "$user" --windowingMode 1 -f 0x10000000 --ez first_boot true -n "$pkg/org.surface.touchcalibration.MainActivity" >> /logs/touch-calibration-launch.txt 2>&1 ||
-           android am start -W --user "$user" -f 0x10000000 --ez first_boot true -n "$pkg/org.surface.touchcalibration.MainActivity" >> /logs/touch-calibration-launch.txt 2>&1; then
+        if [ "$_prov" = 1 ] && [ "$_setup" = 1 ]; then
+            _oobe_ready=1
             break
         fi
-        sleep 2
+        sleep 1
     done
+    # Nonblocking onboarding: never dismiss the lock screen or interrupt OOBE/SetupWizard.
+    if [ "$_oobe_ready" = 1 ] && is_admin_user "$user" && is_foreground_user "$user"; then
+        : > /logs/touch-calibration-launch.txt
+        for attempt in 1 2 3; do
+            if android am start -W --user "$user" --windowingMode 1 -f 0x10000000 --ez first_boot true -n "$pkg/org.surface.touchcalibration.MainActivity" >> /logs/touch-calibration-launch.txt 2>&1 ||
+               android am start -W --user "$user" -f 0x10000000 --ez first_boot true -n "$pkg/org.surface.touchcalibration.MainActivity" >> /logs/touch-calibration-launch.txt 2>&1; then
+                break
+            fi
+            sleep 2
+        done
+    fi
 fi
 preview=0;until_time=0;context_sent=0;cycles=0
 reply() { printf '%s\n%s\n' "$nonce" "$1" | "$tool" publish "$files" reply; }
@@ -342,6 +361,10 @@ while true; do
             nonce=$(sed -n 2p /run/touch-calibration-request)
             [ "${#nonce}" -le 64 ] || continue
             case "$nonce" in ''|*[!a-z0-9-]*) sleep 1; continue;; esac
+            if ! is_admin_user "$user" || ! is_foreground_user "$user"; then
+                reply ERROR
+                continue
+            fi
             case "$command" in
                 tap-begin)
                     if [ "$(cat "$noise/version" 2>/dev/null)" != 7 ] || [ ! -x /bin/touch-tap-profile ]; then reply ERROR;continue;fi

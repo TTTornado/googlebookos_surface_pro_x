@@ -399,7 +399,7 @@ claim_system_update_intent() {
     [ "${SPX_OTA_CLAIM_INTENT:-1}" != "0" ] || return 0
     _u="$1"
     android pm enable --user "$_u" "$UPDATE_COMPONENT" >/dev/null 2>&1 || true
-    _handlers="$(android cmd package query-activities --brief -a android.settings.SYSTEM_UPDATE_SETTINGS 2>/dev/null || true)"
+    _handlers="$(android cmd package query-activities --user "$_u" --brief -a android.settings.SYSTEM_UPDATE_SETTINGS 2>/dev/null || true)"
     # Only disable competing stock/GMS handlers when our SystemUpdateActivity is actually active.
     case "$_handlers" in
         *"$PKG/"*) ;;
@@ -1041,15 +1041,15 @@ get_current_user() {
         printf '%s\n' "$SPX_OTA_TEST_USER"
         return 0
     fi
-    _u="$(android cmd activity get-current-user 2>/dev/null | tr -d '\r' || true)"
-    if validate_user "$_u"; then
-        printf '%s\n' "$_u"
-    else
-        printf '0\n'
-    fi
+    _u="$(android cmd activity get-current-user 2>/dev/null)" || return 1
+    validate_user "$_u" || return 1
+    printf '%s\n' "$_u"
 }
 
-CURRENT_USER="$(get_current_user)"
+while ! CURRENT_USER="$(get_current_user)" || ! validate_user "$CURRENT_USER"; do
+    [ "${SPX_OTA_ONCE:-0}" != 1 ] || exit 1
+    sleep 1
+done
 claim_system_update_intent "$CURRENT_USER" || true
 
 APP_FILES="$DATA_ROOT/data/user_de/$CURRENT_USER/$PKG/files"
@@ -1089,7 +1089,7 @@ while true; do
     CYCLES=$(( CYCLES + 1 ))
     if [ "$CYCLES" -ge 30 ] && display_is_on; then
         CYCLES=0
-        _next="$(get_current_user)"
+        _next="$(get_current_user)" || continue
         if [ "$_next" != "$CURRENT_USER" ]; then
             CURRENT_USER="$_next"
             LAST_PUBLISHED=0

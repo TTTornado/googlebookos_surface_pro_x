@@ -1079,7 +1079,9 @@ def assemble_runtime(private, output, compiled=None, graphics='hybrid', camera=N
         bodies['bin/power-input-boot'] = power_input_boot
     # Take the current committed helper, while the accepted cumulative IPTSd
     # binary remains the fixed private runtime input (not the old touch cache).
-    bodies['bin/touch-calibration-boot'] = (ROOT/'probe/test2/touch-calibration-boot').read_bytes().replace(b'\r\n',b'\n')
+    touch_boot = (ROOT/'probe/test2/touch-calibration-boot').read_bytes().replace(b'\r\n',b'\n')
+    subprocess.run(['sh', '-n'], input=touch_boot, check=True, capture_output=True)
+    bodies['bin/touch-calibration-boot'] = touch_boot
     records.setdefault('bin/touch-calibration-boot', new_record(0o100755))
     # Rebuild the default wizard instead of retaining a stale private-runtime APK.
     wizard = 'etc/sq2-touch-calibration/wizard.apk'

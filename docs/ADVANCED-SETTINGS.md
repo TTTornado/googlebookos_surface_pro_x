@@ -26,7 +26,7 @@ The Surface Pro X port includes **Advanced Settings (`SurfaceAdvancedControl.apk
 | **Touch** | 触控 | Disable touchscreen, toggle ghost-touch patch, view status, and import/export/recalibrate |
 | **Debugging** | 调试 | Toggle network ADB (`5555`), initramfs `root` SSH (`22`), manage passwords and public keys |
 | **Lid & IR Face Unlock** | 霍尔与红外解锁 | Toggle Hall lid wake, monitor keyboard posture, control OV7251 IR face unlock (Class 2 / WEAK) and self-test |
-| **System update** | 系统更新 | Select local `.tar.gz` / `.img` / `.img.gz` for data-preserving or clean-wipe system upgrades |
+| **System update** | 系统更新 | Select a local `.tar.gz` OTA archive for an upgrade or clean install |
 | **Install to Internal Disk** | 写入内置硬盘 | Install the OS from a running USB LiveCD to the internal NVMe SSD |
 
 ---
@@ -97,8 +97,8 @@ See [Hall Sensor + OV7251 IR Face Unlock Implementation Plan](IR-HALL-FACE-UNLOC
 ### 3.6 System update
 
 - Wired into Android's **System update** entry (`android.settings.SYSTEM_UPDATE_SETTINGS`) and the Advanced Settings home screen.
-- Supports `.tar.gz` update archives and `.img.gz` / `.img` full images, with **Keep user data (Default)** (preserving `/data` and Windows dual-boot `grub.cfg`) or **Wipe data and clean install** (reformatting `userdata` and `metadata`).
-- ESP-only updates write online and prompt to reboot; updates touching `super` or full images stage via `/bin/spx-ota-stage` and execute offline with SHA-256 verification in early initramfs. See [OTA-HANDOFF](OTA-HANDOFF.md).
+- Only full or incremental `.tar.gz` OTA archives are accepted. Keeping data is the default and requires verified compatibility. An explicit clean install wipes `userdata`, `metadata` and `misc`.
+- ESP-only updates that keep data run online and prompt for a reboot. Updates involving `super` or a wipe are verified and applied offline by `/bin/spx-ota-stage` during early boot. See [OTA-HANDOFF](OTA-HANDOFF.md).
 
 ### 3.7 Install to Internal Disk (LiveCD Mode)
 
@@ -106,4 +106,4 @@ When booted from external USB, install directly to the internal NVMe drive:
 
 1. **Prerequisites** (checked by `/bin/spx-internal-install`): Booted from USB (`BOOT_TRANSPORT=usb`), standard 5-partition source layout with intact ESP, and an internal non-USB block device (e.g., `/dev/nvme0n1`) meeting minimum capacity.
 2. **Confirmation & Write**: Connect AC power, select the target internal disk, and confirm irreversible erasure (all existing partitions/data on the internal disk will be erased, and USB `userdata` is not migrated). Installation runs: unmount residuals -> rebuild 5-partition GPT -> write standalone ESP -> copy `super` with SHA-256 readback -> initialize `metadata`/`misc`/`SQ2PROBE`/`userdata`.
-3. **Completion & First Boot**: Tap **Power off now**, unplug the USB drive after complete power-off, and power on to boot from internal NVMe (auto-expanding `userdata` on first boot). To keep Windows same-disk dual-boot, use `tools/Install-GooglebookDualBoot.cmd` / `.ps1` on Windows instead.
+3. **Completion & First Boot**: Tap **Power off now**, unplug the USB drive after complete power-off, and power on to boot from internal NVMe (auto-expanding `userdata` on first boot).

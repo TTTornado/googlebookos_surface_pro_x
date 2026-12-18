@@ -496,7 +496,9 @@ import json, pathlib, sys
 props_p = pathlib.Path({str(props_file)!r})
 stops_p = pathlib.Path({str(stops_file)!r})
 args = sys.argv[1:]
-if args == ['cmd', 'activity', 'get-current-user']:
+if args == ['cmd', 'user', 'list']:
+    print('UserInfo{{0:Admin:13}}')
+elif args == ['cmd', 'activity', 'get-current-user']:
     print('0')
 elif args[:1] == ['getprop'] and len(args) == 2:
     data = json.loads(props_p.read_text())
@@ -666,7 +668,7 @@ else:
 
             calls_log = root / 'tool_calls.log'
             wrapper = root / 'mock-android'
-            wrapper.write_text('#!/usr/bin/env python3\nimport sys\nif sys.argv[1:4]==["cmd","activity","get-current-user"]:\n print("0")\nelif sys.argv[1:2]==["getprop"]:\n print("")\n')
+            wrapper.write_text('#!/usr/bin/env python3\nimport sys\nif sys.argv[1:4]==["cmd","user","list"]:\n print("UserInfo{0:Admin:13}")\nelif sys.argv[1:4]==["cmd","activity","get-current-user"]:\n print("0")\nelif sys.argv[1:2]==["getprop"]:\n print("")\n')
             wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
 
             calib_tool = root / 'mock-calib'
@@ -1057,7 +1059,9 @@ calls_p = pathlib.Path({str(calls_log)!r})
 args = sys.argv[1:]
 with calls_p.open('a') as f:
     f.write(' '.join(args) + '\\n')
-if args == ['cmd', 'activity', 'get-current-user']:
+if args == ['cmd', 'user', 'list']:
+    print('UserInfo{{0:Admin:13}}')
+elif args == ['cmd', 'activity', 'get-current-user']:
     print('0')
 elif args[:1] == ['getprop'] and len(args) == 2:
     data = json.loads(props_p.read_text())
@@ -1417,7 +1421,7 @@ print(f'$6$testsalt${digest}')
         with tempfile.TemporaryDirectory(prefix='spx-apk-icon-test-') as td:
             apk_path = Path(td) / 'SurfaceAdvancedControl.apk'
             control.build_apk(apk_path)
-            aapt2 = control._find_sdk() / 'android-15/aapt2'
+            aapt2 = control.toolchains.sdk_paths(control._find_sdk())[1] / 'aapt2'
             dump = subprocess.check_output(
                 [str(aapt2), 'dump', 'xmltree', str(apk_path), '--file', 'AndroidManifest.xml'],
                 text=True,
@@ -1472,7 +1476,9 @@ print(f'$6$testsalt${digest}')
 import json, pathlib, sys
 props_p = pathlib.Path({str(props_file)!r})
 args = sys.argv[1:]
-if args == ['cmd', 'activity', 'get-current-user']:
+if args == ['cmd', 'user', 'list']:
+    print('UserInfo{{0:Admin:13}}')
+elif args == ['cmd', 'activity', 'get-current-user']:
     print('0')
 elif args[:1] == ['getprop'] and len(args) == 2:
     print(json.loads(props_p.read_text()).get(args[1], ''))
@@ -2205,7 +2211,9 @@ else:
                 #!/usr/bin/env python3
                 import sys
                 args = sys.argv[1:]
-                if args == ['cmd', 'activity', 'get-current-user']:
+                if args == ['cmd', 'user', 'list']:
+                    print('UserInfo{0:Admin:13}')
+                elif args == ['cmd', 'activity', 'get-current-user']:
                     print('0')
                 elif args == ['getprop', 'sys.boot_completed']:
                     print('1')
@@ -2356,7 +2364,9 @@ else:
                 #!/usr/bin/env python3
                 import sys
                 args = sys.argv[1:]
-                if args == ['cmd', 'activity', 'get-current-user']:
+                if args == ['cmd', 'user', 'list']:
+                    print('UserInfo{0:Admin:13}')
+                elif args == ['cmd', 'activity', 'get-current-user']:
                     print('0')
                 elif args == ['getprop', 'sys.boot_completed']:
                     print('1')

@@ -23,8 +23,9 @@ class Boot(unittest.TestCase):
             put('bin/android',f'''#!/usr/bin/python3
 import sys,pathlib
 a=sys.argv[1:]
-if a[:1]==['getprop']:print('1')
+if a[:1] in (['getprop'], ['settings']):print('1')
 elif a[:2]==['cmd','activity']:print('10')
+elif a==['cmd','user','list']:print('UserInfo{{10:Owner:400}}' if pathlib.Path({str(w/'guest')!r}).exists() else 'UserInfo{{10:Owner:402}}')
 elif a[:2]==['am','start']:pathlib.Path({str(w/'launched')!r}).touch()
 ''',0o755)
             put('bin/touch-framework-ready',f'#!/bin/sh\ncat "{w}/run/iptsd-calibrated.conf" > "{w}/applied"\n',0o755)
@@ -34,6 +35,8 @@ elif a[:2]==['am','start']:pathlib.Path({str(w/'launched')!r}).touch()
             script=script.replace('android() { timeout "${ANDROID_COMMAND_TIMEOUT:-15}" nsenter -t 1 -m -r -- /system/bin/"$@"; }',f'android() {{ "{w}/bin/android" "$@"; }}')
             for prefix in ('/proc/1/root','/sys','/run','/logs','/etc'):
                 script=script.replace(prefix,str(w/('android' if prefix=='/proc/1/root' else prefix[1:])))
+            put('proc/cmdline', 'sq2.calibration_autolaunch=1\n')
+            script=script.replace('/proc/cmdline',str(w/'proc/cmdline'))
             script=script.replace('/bin/touch-',str(w/'bin/touch-')).replace('sleep 2','sleep 0.02').replace('+ 180','+ 2')
             runner=put('runner',script,0o755)
             device=hashlib.sha256(b'test-board\n'+b'x'*128+b'HID_ID=001C:0000045E:00000996\n'+b'test-hid').hexdigest()
@@ -58,6 +61,15 @@ elif a[:2]==['am','start']:pathlib.Path({str(w/'launched')!r}).touch()
                 wait_for(lambda:(files/'reply').exists() and (files/'reply').read_text().startswith(nonce+'\n'))
                 return (files/'reply').read_text().splitlines()[1]
             try:
+                (w/'proc/cmdline').write_text('console=tty0\n')
+                (w/'guest').touch()
+                p=start()
+                self.assertFalse((w/'launched').exists())
+                self.assertEqual(request('skip'), 'ERROR')
+                self.assertFalse((store/(device+'.prompted')).exists())
+                stop(p)
+                (w/'guest').unlink()
+                (w/'proc/cmdline').write_text('sq2.calibration_autolaunch=1\n')
                 p=start();self.assertTrue((w/'launched').exists());self.assertFalse(saved.exists())
                 self.assertEqual(request('preview',profile),'OK');self.assertIn('.02:.03',(w/'applied').read_text())
                 self.assertEqual(request('save'),'OK');self.assertEqual(saved.read_text(),profile)
@@ -105,8 +117,9 @@ elif a[:2]==['am','start']:pathlib.Path({str(w/'launched')!r}).touch()
             put('bin/android',f'''#!/usr/bin/python3
 import sys,pathlib
 a=sys.argv[1:]
-if a[:1]==['getprop']:print('1')
+if a[:1] in (['getprop'], ['settings']):print('1')
 elif a[:2]==['cmd','activity']:print('10')
+elif a==['cmd','user','list']:print('UserInfo{{10:Admin:402}}')
 elif a[:2]==['am','start']:pathlib.Path({str(w/'launched')!r}).touch()
 ''',0o755)
             put('bin/touch-framework-ready',f'#!/bin/sh\ncat "{w}/run/iptsd-calibrated.conf" > "{w}/applied"\n',0o755)
@@ -118,6 +131,8 @@ elif a[:2]==['am','start']:pathlib.Path({str(w/'launched')!r}).touch()
             script=script.replace('android() { timeout "${ANDROID_COMMAND_TIMEOUT:-15}" nsenter -t 1 -m -r -- /system/bin/"$@"; }',f'android() {{ "{w}/bin/android" "$@"; }}')
             for prefix in ('/proc/1/root','/sys','/run','/logs','/etc'):
                 script=script.replace(prefix,str(w/('android' if prefix=='/proc/1/root' else prefix[1:])))
+            put('proc/cmdline', 'sq2.calibration_autolaunch=1\n')
+            script=script.replace('/proc/cmdline',str(w/'proc/cmdline'))
             script=script.replace('/bin/touch-',str(w/'bin/touch-')).replace('sleep 2','sleep 0.02').replace('+ 180','+ 2')
             runner=put('runner',script,0o755)
 
@@ -256,8 +271,9 @@ elif a[:2]==['am','start']:pathlib.Path({str(w/'launched')!r}).touch()
             put('bin/android',f'''#!/usr/bin/python3
 import sys,pathlib
 a=sys.argv[1:]
-if a[:1]==['getprop']:print('1')
+if a[:1] in (['getprop'], ['settings']):print('1')
 elif a[:2]==['cmd','activity']:print('10')
+elif a==['cmd','user','list']:print('UserInfo{{10:Admin:402}}')
 elif a[:2]==['am','start']:pathlib.Path({str(w/'launched_args')!r}).write_text(' '.join(a)+'\\n')
 ''',0o755)
             put('bin/touch-framework-ready',f'#!/bin/sh\ncat "{w}/run/iptsd-calibrated.conf" > "{w}/applied"\n',0o755)
@@ -268,6 +284,8 @@ elif a[:2]==['am','start']:pathlib.Path({str(w/'launched_args')!r}).write_text('
             script=script.replace('android() { timeout "${ANDROID_COMMAND_TIMEOUT:-15}" nsenter -t 1 -m -r -- /system/bin/"$@"; }',f'android() {{ "{w}/bin/android" "$@"; }}')
             for prefix in ('/proc/1/root','/sys','/run','/logs','/etc'):
                 script=script.replace(prefix,str(w/('android' if prefix=='/proc/1/root' else prefix[1:])))
+            put('proc/cmdline', 'sq2.calibration_autolaunch=1\n')
+            script=script.replace('/proc/cmdline',str(w/'proc/cmdline'))
             script=script.replace('/bin/touch-',str(w/'bin/touch-')).replace('sleep 2','sleep 0.02').replace('+ 180','+ 2')
             # Simulate iptsd reload ACK when noise/version exists.
             script=script.replace('noise_reload() {', 'noise_reload() {\n    noise_cmd reload "$1"\n    printf \'%s applied 100 0\\n\' "$1" > "$noise/status"; return 0\n')
@@ -374,6 +392,7 @@ import sys
 a=sys.argv[1:]
 if a[:1]==['getprop']:print('1')
 elif a[:2]==['cmd','activity']:print('10')
+elif a==['cmd','user','list']:print('UserInfo{10:Admin:402}')
 ''',0o755)
             put('bin/touch-framework-ready','#!/bin/sh\nexit 0\n',0o755)
             put('bin/touch-services','#!/bin/sh\nexit 0\n',0o755)
@@ -484,11 +503,13 @@ elif a[:2]==['cmd','activity']:print('10')
             put('etc/iptsd.conf', '[Contacts]\nAspectMax = 2.0\n')
             put('etc/sq2-touch-calibration/wizard.apk', 'apk')
             put('android/vendor/app/SurfaceTouchCalibration/SurfaceTouchCalibration.apk', 'apk')
+            put('proc/cmdline', 'console=tty0 sq2.calibration_autolaunch=1\n')
             put('run/iptsd-hidraw', '/dev/hidraw19\n')
             (w / 'android/data/local/tmp').mkdir(parents=True)
             files = w / 'android/data/user_de/0/org.surface.touchcalibration.unified/files'
             files.mkdir(parents=True)
             prov_flag = w / 'provisioned'
+            queried = w / 'provisioning-queried'
             pm_install_marker = w / 'pm_install_called'
             launched = w / 'launched'
             put('bin/android', f'''#!/usr/bin/python3
@@ -498,11 +519,15 @@ if a[:1] == ['getprop']:
     print('1')
 elif a[:2] == ['cmd', 'activity']:
     print('0')
+elif a == ['cmd', 'user', 'list']:
+    print('UserInfo{{0:Admin:13}}')
 elif a[:2] == ['pm', 'path']:
     print('package:/vendor/app/SurfaceTouchCalibration/SurfaceTouchCalibration.apk')
 elif a[:2] == ['pm', 'install']:
     pathlib.Path({str(pm_install_marker)!r}).touch()
 elif a[:1] == ['settings']:
+    if 'device_provisioned' in a:
+        pathlib.Path({str(queried)!r}).touch()
     print('1' if pathlib.Path({str(prov_flag)!r}).exists() else '0')
 elif a[:2] == ['am', 'start']:
     pathlib.Path({str(launched)!r}).write_text(' '.join(a))
@@ -514,17 +539,23 @@ elif a[:2] == ['am', 'start']:
             script = script.replace('android() { timeout "${ANDROID_COMMAND_TIMEOUT:-15}" nsenter -t 1 -m -r -- /system/bin/"$@"; }', f'android() {{ "{w}/bin/android" "$@"; }}')
             for prefix in ('/proc/1/root', '/sys', '/run', '/logs', '/etc'):
                 script = script.replace(prefix, str(w / ('android' if prefix == '/proc/1/root' else prefix[1:])))
+            script = script.replace('/proc/cmdline', str(w / 'proc/cmdline'))
             script = script.replace('/bin/touch-', str(w / 'bin/touch-')).replace('sleep 1', 'sleep 0.05').replace('sleep 2', 'sleep 0.02')
             runner = put('runner', script, 0o755)
             log = (w / 'session.log').open('w')
             p = subprocess.Popen(['sh', str(runner)], stdout=log, stderr=log)
             try:
-                # Wait briefly while device_provisioned=0: wizard MUST NOT launch yet.
+                # Wait for the provisioning check, independent of mock startup latency.
+                end = time.monotonic() + 6
+                while not queried.exists() and p.poll() is None and time.monotonic() < end:
+                    time.sleep(0.05)
+                self.assertTrue(queried.exists(), (w / 'session.log').read_text())
+                # Keep the observation window while device_provisioned=0.
                 time.sleep(0.4)
                 self.assertFalse(launched.exists(), 'Calibration launched before device_provisioned=1!')
                 self.assertFalse(pm_install_marker.exists(), 'Runtime pm install should be skipped for preinstalled vendor APK!')
                 self.assertIn('preinstalled vendor app', (w / 'logs/touch-calibration-install.txt').read_text())
-                # Now simulate surface-first-boot completing provisioning.
+                # Simulate completion of stock setup.
                 prov_flag.touch()
                 end = time.monotonic() + 6
                 while time.monotonic() < end and not launched.exists():

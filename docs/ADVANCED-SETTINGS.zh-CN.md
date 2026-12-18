@@ -26,7 +26,7 @@ Surface Pro X 移植版内置 **高级设置（`SurfaceAdvancedControl.apk`，`o
 | **触控** | Touch | 停用触控屏、切换防误触补丁、查看状态及导入/导出/重校准 |
 | **调试** | Debugging | 开关网络 ADB（5555）、initramfs `root` SSH（22）、管理密码与公钥 |
 | **霍尔与红外解锁** | Lid & IR Face Unlock | 开关霍尔开盖唤醒、监测键盘姿态、控制 OV7251 IR 人脸解锁（Class 2 / WEAK）及自检 |
-| **系统更新** | System update | 选择本地 `.tar.gz` / `.img` / `.img.gz` 进行保留数据或清数据的系统升级 |
+| **系统更新** | System update | 选择本地 `.tar.gz` OTA 包进行保留数据升级或清除数据重装 |
 | **写入内置硬盘** | Install to Internal Disk | 从 USB LiveCD 启动后，将系统完整写入内置 NVMe SSD |
 
 ---
@@ -97,8 +97,8 @@ Surface Pro X 移植版内置 **高级设置（`SurfaceAdvancedControl.apk`，`o
 ### 3.6 系统更新
 
 - 接管系统设置 **系统更新** 入口（`android.settings.SYSTEM_UPDATE_SETTINGS`）与高级设置主页入口。
-- 支持 `.tar.gz` 升级包与 `.img.gz` / `.img` 完整镜像，提供 **保留用户数据（默认）**（保留 `/data` 及 Windows 双启动 `grub.cfg`）与 **清除数据并重装**（重格式化 `userdata` 与 `metadata`）。
-- 纯 ESP 更新在线写入后提示重启；涉及 `super` 或完整镜像时通过 `/bin/spx-ota-stage` 暂存并在重启早期 initramfs 离线完成更新与 SHA-256 校验。详见 [OTA-HANDOFF](OTA-HANDOFF.zh-CN.md)。
+- 仅接受全量或增量 `.tar.gz` OTA 包。默认保留用户数据，无法验证数据兼容性时停止升级。明确选择清除数据并重装会清空 `userdata`、`metadata` 和 `misc`。
+- 保留数据且只更新 ESP 时在线写入，完成后提示重启。涉及 `super` 或清盘时，由 `/bin/spx-ota-stage` 在重启早期离线校验并应用。详见 [OTA-HANDOFF](OTA-HANDOFF.zh-CN.md)。
 
 ### 3.7 写入内置硬盘（LiveCD 模式）
 
@@ -106,4 +106,4 @@ Surface Pro X 移植版内置 **高级设置（`SurfaceAdvancedControl.apk`，`o
 
 1. **准入条件**（由 `/bin/spx-internal-install` 检测）：当前为 USB 启动（`BOOT_TRANSPORT=usb`）、源盘为标准 5 分区布局且源 ESP 完整、存在满足最小容量的非 USB 内部块设备（如 `/dev/nvme0n1`）。
 2. **安全确认与写入**：建议接入 AC 电源，选择目标内置磁盘并勾选不可逆抹除确认（将清除目标盘全部现有分区与数据，且不迁移 USB `userdata`）。安装依次执行：清理残留挂载 -> 重建 5 分区 GPT -> 写入独立启动 ESP -> 复制 `super` 并回读校验 SHA-256 -> 初始化 `metadata`/`misc`/`SQ2PROBE`/`userdata`。
-3. **完成与首启**：安装完成后点击 **立即关机**，完全断电后拔下 USB 启动盘再开机，即可从内置 NVMe 启动并在首启时自动扩容 `userdata`。如需保留 Windows 同盘双启动，请使用 Windows 端 `tools/Install-GooglebookDualBoot.cmd` / `.ps1`。
+3. **完成与首启**：安装完成后点击 **立即关机**，完全断电后拔下 USB 启动盘再开机，即可从内置 NVMe 启动并在首启时自动扩容 `userdata`。

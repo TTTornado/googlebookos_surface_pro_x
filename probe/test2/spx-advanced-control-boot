@@ -188,6 +188,25 @@ validate_user() {
     esac
 }
 
+# These helpers are packaged independently. Keep the identity checks identical.
+is_foreground_user() {
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    _ifu_current="$(android cmd activity get-current-user 2>/dev/null)" || return 1
+    [ "$_ifu_current" = "$1" ]
+}
+
+is_admin_user() {
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    # Require a successful query and exactly one matching UserInfo record.
+    # Check FLAG_ADMIN (0x2) on the hexadecimal 32-bit flags, never the user ID.
+    _iau_users="$(android cmd user list 2>/dev/null)" || return 1
+    _iau_flags="$(printf '%s\n' "$_iau_users" | sed -n "s/^[[:space:]]*UserInfo{$1:[^{}]*:\\([0-9a-fA-F][0-9a-fA-F]*\\)}\\([[:space:]].*\\)\\{0,1\\}$/\\1/p")" || return 1
+    case "$_iau_flags" in
+        ''|*[!0-9a-fA-F]*|?????????*) return 1 ;;
+    esac
+    [ $(( 0x$_iau_flags & 2 )) -ne 0 ]
+}
+
 validate_driver() {
     case "$1" in
         ''|turnip|qcom) return 0 ;;
@@ -1888,6 +1907,15 @@ handle_request() {
     _cmd="$(sed -n '1p' "$TMP_REQ" | tr -d '\r')"
     _nonce="$(sed -n '2p' "$TMP_REQ" | tr -d '\r')"
     if ! validate_nonce "$_nonce"; then
+        return 0
+    fi
+    if [ "$_cmd" != "refresh" ] && [ "$_cmd" != "set-app-vulkan" ] && ! is_admin_user "$_user"; then
+        send_reply "$_dir" "$_nonce" "ERROR" "admin_only"
+        return 0
+    fi
+
+    if [ "$_cmd" != "refresh" ] && ! is_foreground_user "$_user"; then
+        send_reply "$_dir" "$_nonce" "ERROR" "user_changed"
         return 0
     fi
 
