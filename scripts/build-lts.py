@@ -282,7 +282,7 @@ def build_parser():
     install = commands.add_parser('import-private', help='import standalone runtime/firmware/EFI dependencies into the fixed private directory')
     install.add_argument('--resources', type=Path, required=True)
     install.add_argument('--private-root', type=Path, default=DEFAULT_PRIVATE)
-    full = commands.add_parser('full-image', help='build an original-template single-user whole disk; source kernel is the default')
+    full = commands.add_parser('full-image', help='build a clean stock Googlebook OS whole disk from source kernel')
     full.add_argument('--private-root', type=Path, default=DEFAULT_PRIVATE)
     full.add_argument('--template', type=Path, help='default: PRIVATE_ROOT/template.img; size/layout are retained exactly')
     full.add_argument('--kernel-mode', choices=('source','prebuilt'), default='source')
@@ -290,24 +290,8 @@ def build_parser():
                       help='explicit hash-checked completed kernel/camera/sensors/Mesa/glue manifest; assemble without recompiling them')
     full.add_argument('--graphics', choices=('hybrid',), default='hybrid',
                       help='only build line: Mesa GLES/Turnip + QTI gralloc/mapper5/HWC')
-    full.add_argument('--ksu-next-src', type=Path,
-                      help='override local KernelSU-Next checkout for source kernel builds (default: latest stable release)')
-    full.add_argument('--skip-ksu-upgrade', action='store_true',
-                      help='keep the archive built-in KernelSU-Next v3.2.0-legacy instead of upgrading to latest stable')
-    full.add_argument('--zygisk-next-zip', type=Path,
-                      help='override prebuilt ZygiskNext stable KernelSU module zip (default: fetch latest stable release)')
-    full.add_argument('--skip-zygisk-next', action='store_true',
-                      help='explicitly omit ZygiskNext KernelSU module from runtime')
-    full.add_argument('--game-opt-zip', type=Path,
-                      help='override prebuilt sq2-game-opt scheduler/game optimizer KernelSU module zip (default: build from probe/sq2-game-opt)')
-    full.add_argument('--skip-game-opt', action='store_true',
-                      help='explicitly omit sq2-game-opt KernelSU module from runtime')
-    full.add_argument('--device-faker-zip', type=Path,
-                      help='override prebuilt device_faker_gfx KernelSU module zip')
-    full.add_argument('--device-faker-src', type=Path,
-                      help='override local checkout of https://github.com/lhf1a/device_faker_gfx (default: fetch latest main)')
-    full.add_argument('--skip-device-faker', action='store_true',
-                      help='explicitly omit device_faker_gfx KernelSU module from runtime')
+    full.add_argument('--with-custom-wallpaper', action='store_true',
+                      help='opt into custom DefaultWallpaperOverlayMica.apk bind-mount override')
     full.add_argument('--camera-inputs', type=Path,
                       help='shared camera binaries and CAMERA.json; default PRIVATE_ROOT/camera for hybrid')
     full.set_defaults(without_camera=False)
@@ -382,15 +366,21 @@ def build_parser():
     pack = commands.add_parser('package', help='copy baseline exactly; does NOT compile or build a disk image')
     pack.add_argument('--baseline', type=Path, default=DEFAULT_BUNDLE)
     pack.add_argument('--output', type=Path, required=True)
-    single = commands.add_parser('single-user', help='prepare a fresh-userdata user-0 initramfs candidate; NOT a data migration or disk image')
-    single.add_argument('--base', type=Path, required=True)
-    single.add_argument('--expected-base-sha256', required=True)
-    single.add_argument('--output', type=Path, required=True)
+    stock = commands.add_parser('stock-user', help='convert a public release initramfs into a clean stock Googlebook OS candidate (fresh userdata only)')
+    stock.add_argument('--base', type=Path, required=True)
+    stock.add_argument('--expected-base-sha256', required=True)
+    stock.add_argument('--with-wallpaper', action='store_true',
+                       help='retain custom DefaultWallpaperOverlayMica.apk bind-mount override')
+    stock.add_argument('--disable-fbe', action='store_true',
+                       help='diagnostic only: leave /data unencrypted in fstab')
+    stock.add_argument('--no-sync-helpers', action='store_true',
+                       help='keep the archive helper scripts instead of syncing repo multi-user fixes')
+    stock.add_argument('--output', type=Path, required=True)
     disk = commands.add_parser('disk-image', help='assemble a fresh private 6.18 GPT disk image; never writes devices')
     disk.add_argument('--recovery-zip', type=Path, help='required only for an explicit custom recovery layout')
     disk.add_argument('--resources', type=Path, required=True)
-    disk.add_argument('--single-user-initramfs', type=Path, required=True)
-    disk.add_argument('--expected-single-user-sha256', help='legacy metadata option; universal disk builds no longer use hash gates')
+    disk.add_argument('--initramfs', type=Path, required=True)
+    disk.add_argument('--expected-initramfs-sha256', help='legacy metadata option; universal disk builds no longer use hash gates')
     disk.add_argument('--output', type=Path, required=True)
     disk.add_argument('--size-gib', type=int, help='explicit custom recovery-layout capacity; no implicit 64 GiB default')
     disk.add_argument('--template', type=Path, help='preserve the original template layout and capacity')
@@ -454,9 +444,16 @@ def main(argv=None):
                       'files': validate_bundle(args.baseline), 'private_identity_present': True}
         elif args.operation == 'package':
             report = package(args.baseline, args.output)
-        elif args.operation == 'single-user':
-            from single_user_payload import build as single_user_build
-            report = single_user_build(args.base, args.output, args.expected_base_sha256)
+        elif args.operation == 'stock-user':
+            from stock_user_payload import build as stock_user_build
+            report = stock_user_build(
+                args.base,
+                args.output,
+                args.expected_base_sha256,
+                with_wallpaper=bool(getattr(args, 'with_wallpaper', False)),
+                enable_fbe=(not bool(getattr(args, 'disable_fbe', False))),
+                sync_multiuser_helpers=(not bool(getattr(args, 'no_sync_helpers', False))),
+            )
         elif args.operation == 'disk-image':
             from disk_image import build as disk_image_build
             if args.jobs < 1 or (not args.template and (args.size_gib is None or args.size_gib < 1)):

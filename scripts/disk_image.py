@@ -1,4 +1,4 @@
-"""Assemble a private Linux 6.18 single-user GPT disk image from explicit inputs.
+"""Assemble a Linux 6.18 stock Googlebook OS GPT disk image from explicit inputs.
 
 Only fresh regular files are written. No devices, loop mounts, deployment,
 formatting of existing data or reboot. Content hash gates are disabled in this
@@ -22,7 +22,7 @@ import zipfile
 import zlib
 
 from kernel_baseline import ROOT, policy
-from single_user_payload import cpio_module, HOOK, ANCHOR
+from stock_user_payload import cpio_module, ANCHOR
 
 M = 1048576
 G = 1024 ** 3
@@ -336,11 +336,7 @@ def storage_payload(base, parts, super_header_sha256=None, anonymous=False, supe
     cpio = cpio_module()
     before = cpio.entries(gzip.decompress(base))
     mode, init = before['init']
-    # Other normal boot setup (HOME/default wallpaper) may run after the user
-    # policy. Require one policy before handoff, not textual adjacency.
-    require(init.count(HOOK) == 1 and init.count(ANCHOR) == 1 and
-            init.index(HOOK) < init.index(ANCHOR) and 'bin/apply-single-user' in before,
-            'Require the completed single-user parent')
+    require(init.count(ANCHOR) == 1, 'Require valid Android handoff anchor in initramfs')
     old = b'sq2-loop-slice "${ssd_part}3" "$offset" "$bytes"'
     require(init.count(old) == 1, 'Unexpected original super-device handoff')
     init = init.replace(old, b'sq2-loop-slice /dev/block/by-name/super "$offset" "$bytes"')
@@ -807,7 +803,7 @@ def build(args):
     resume = args.resume_build
     require(not output.is_symlink() and (not output.exists() or resume),'Output directory must be fresh (or explicitly resume this build)')
     template = getattr(args, 'template', None)
-    candidate = regular(args.single_user_initramfs)
+    candidate = regular(getattr(args, 'initramfs', None) or getattr(args, 'single_user_initramfs', None))
     recovery = regular(args.recovery_zip) if not template else None
     resources = args.resources.resolve()
     selected = policy()
@@ -928,8 +924,13 @@ def build(args):
     # Wrap only after both model-specific launchers have been finalized.
     install_boot_source(tree, Path(shim))
     hardware_panel_profiles(tree)
-    (tree/'SPX-IMAGE.txt').write_text('SPX_IMAGE_FORMAT=1\nSPX_RELEASE=6.18-'+selected['baseline']+'-single-user\nPRIVATE_IDENTITY_PRESENT='+('0' if getattr(args, 'anonymous', False) else '1')+'\n')
-    (tree/'EFI/BOOT/grub.cfg').write_text("set timeout=5\nset default=spx-single-user\n\nmenuentry 'Surface Pro X Linux 6.18 - single user 0' --id spx-single-user {\n chainloader /EFI/SQ2Nat/start.efi\n}\nmenuentry 'Surface Pro X Linux 6.18 - rescue (SSH / Wi-Fi / USB)' --id spx-rescue {\n chainloader /EFI/SQ2Res/start.efi\n}\nmenuentry 'Power off' { halt }\n")
+    (tree/'SPX-IMAGE.txt').write_text('SPX_IMAGE_FORMAT=1\nSPX_RELEASE=6.18-'+selected['baseline']+'-googlebook\nPRIVATE_IDENTITY_PRESENT='+('0' if getattr(args, 'anonymous', False) else '1')+'\n')
+    (tree/'EFI/BOOT/grub.cfg').write_text(
+        "set timeout=5\nset default=spx-googlebook\n\n"
+        "menuentry 'Surface Pro X Linux 6.18 - Googlebook OS' --id spx-googlebook {\n chainloader /EFI/SQ2Nat/start.efi\n}\n"
+        "menuentry 'Surface Pro X Linux 6.18 - rescue (SSH / Wi-Fi / USB)' --id spx-rescue {\n chainloader /EFI/SQ2Res/start.efi\n}\n"
+        "menuentry 'Power off' { halt }\n"
+    )
     esp_only = bool(getattr(args, 'esp_only', False))
     (output/'LAYOUT.json').write_text(json.dumps({'image_bytes':image_bytes,'partitions':parts,'template':str(template) if template else None,'partition_boundaries_preserved':bool(template) and not minimal_partitions,'minimal_partitions':minimal_partitions},indent=2)+'\n')
     files={p.relative_to(tree).as_posix():{'bytes':p.stat().st_size} for p in tree.rglob('*') if p.is_file()}
@@ -940,10 +941,10 @@ def build(args):
                 'image_sha256':None,'compressed_image':None,'compressed_bytes':None,
                 'compressed_sha256':None,'gzip_full_stream_verified':False,'gpt_primary_backup_verified':False,
                 'esp_only':True,'esp_tree':str(esp_export),
-                'source_private_baseline':selected['baseline'],'single_user_parent_sha256':None,
+                'source_private_baseline':selected['baseline'],'user_policy':'stock-hsum',
                 'template':str(template) if template else None,'template_layout_preserved':bool(template) and not minimal_partitions,
                 'minimal_partitions':minimal_partitions,
-                'kernel_mode':getattr(args,'kernel_mode','prebuilt'),
+                'kernel_mode':'source',
                 'final_initramfs_sha256':None,'super_sha256':super_sha256,'storage_payload':audit,
                 'efi_files':files,'content_hash_validation':False,'build_only_requested':build_only,
                 'new_rollback_performed':False,'device_written':False,'hardware_boot_tested':False,
@@ -965,7 +966,7 @@ def build(args):
         actual = {p.relative_to(readback).as_posix(): sha(p) for p in readback.rglob('*') if p.is_file()}
         require(actual == expected, 'ESP readback differs from assembled payload')
         for name, value in expected.items(): files[name]['sha256'] = value
-    image=output/('surface-pro-x-6.18-hybrid-generic.img' if getattr(args, 'anonymous', False) else 'surface-pro-x-6.18-single-user-private.img')
+    image=output/('surface-pro-x-6.18-hybrid-generic.img' if getattr(args, 'anonymous', False) else 'surface-pro-x-6.18-googlebook-private.img')
     if image.exists(): regular(image)
     with image.open('wb' if resume else 'xb') as stream:stream.truncate(image_bytes)
     partition_hashes={}

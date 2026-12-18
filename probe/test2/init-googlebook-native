@@ -191,7 +191,6 @@ if [ "$smoke" = 0 ] && [ "$ssd_smoke" = 0 ]; then
     if [ "$debug" = 0 ] && ! grep -q 'sq2.ssh=0' /proc/cmdline; then
         ssh-framework-boot > /logs/ssh-framework-boot.txt 2>&1 &
     fi
-    lockscreen-framework-boot > /logs/lockscreen-framework-boot.txt 2>&1 &
     page-mode-notification-setup > /logs/page-mode-notification-setup.txt 2>&1 &
     if [ -x /bin/touch-calibration-boot ]; then
         touch-calibration-boot > /logs/touch-calibration-boot.txt 2>&1 &

@@ -6,6 +6,7 @@ parent-package dependency. Full builds never deploy or open block devices.
 import argparse
 import gzip
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -18,7 +19,62 @@ import tempfile
 
 from kernel_baseline import ROOT, policy
 from disk_image import module, regular, require
-from single_user_payload import ANCHOR, HOOK
+from stock_user_payload import (
+    ANCHOR,
+    FSTAB_PATHS,
+    KSU_EXACT_PATHS,
+    KSU_PREFIXES,
+    LEGACY_SINGLE_USER_PATHS,
+    LOCKSCREEN_PATH,
+    WALLPAPER_PATH,
+    enable_fstab_fbe,
+    strip_ksu_from_init,
+    strip_legacy_single_user,
+    strip_wallpaper_from_init,
+)
+
+def _kernel_purity_module():
+    spec = importlib.util.spec_from_file_location(
+        'kernel_purity_audit',
+        ROOT / 'tools/kernel_purity_audit.py',
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def prepare_source_kernel_config(kernel_source, output_dir, config_path):
+    """Ensure kernel source tree and config are free of KernelSU and SUSFS."""
+    purity_mod = _kernel_purity_module()
+    strip_report = purity_mod.strip_ksu_from_kernel_source(Path(kernel_source))
+    cfg_path = Path(config_path)
+    cfg_text = cfg_path.read_text(encoding='utf-8')
+    sanitized_cfg, disabled_opts = purity_mod.sanitize_kernel_config_for_stock(cfg_text)
+    if disabled_opts:
+        stock_config = Path(output_dir) / 'kernel-stock.config'
+        stock_config.write_text(sanitized_cfg, encoding='utf-8')
+        effective_config = stock_config
+    else:
+        effective_config = cfg_path
+    strip_report['disabled_config_options'] = disabled_opts
+    return effective_config, strip_report
+
+
+def build_kernel_purity_report(image_path, source_ksu_stripped=None):
+    """Audit final kernel Image and record honest KSU purity metadata."""
+    image_audit = _kernel_purity_module().audit_kernel_image(Path(image_path))
+    note = None
+    if image_audit['kernel_ksu_absent'] is False:
+        note = 'kernel Image still embeds CONFIG_KSU=y; rebuild from pure KSU-free kernel source'
+    return {
+        'userspace_ksu_stripped': True,
+        'kernel_ksu_absent': image_audit['kernel_ksu_absent'],
+        'ikcfg_present': image_audit['ikcfg_present'],
+        'ksu_enabled_options': image_audit['ksu_enabled_options'],
+        'source_ksu_stripped': source_ksu_stripped,
+        'note': note,
+    }
+
 
 DEFAULT_PRIVATE = ROOT / 'private/build-inputs'
 DEFAULT_KERNEL_CONFIG = ROOT / 'configs/kernel-6.18-hybrid.config'
@@ -806,7 +862,6 @@ def install_default_wallpaper(private, records, bodies):
             bodies['init'] = bodies['init'].replace(ANCHOR, hook + ANCHOR)
 
 
-KSU_MODULES_HOOK = b'    sq2-ksu-modules-boot > /logs/sq2-ksu-modules-boot.txt 2>&1 &\n'
 IRQ_BALANCE_HOOK = b'    spx-irq-balance-boot > /logs/spx-irq-balance.txt 2>&1 &\n'
 POWER_TUNE_HOOK = b'    spx-power-tune-boot > /logs/spx-power-tune.txt 2>&1 &\n'
 DISPLAY_COMPAT_HOOK = b'    spx-display-compat-boot > /logs/spx-display-compat.txt 2>&1 &\n'
@@ -921,47 +976,6 @@ def install_event_watchers(records, bodies, event_wait_bytes=None):
         records['bin/' + name] = new_record(0o100755)
 
 
-def install_ksu_userspace(records, bodies, ksu_userspace):
-    """Replace bundled etc/sq2-ksu/{ksud,manager-verified.apk} and ksu-framework-boot for upgraded KSU kernels."""
-    if not ksu_userspace:
-        return
-    helper = (ROOT / 'probe/test2/ksu-framework-boot').read_bytes().replace(b'\r\n', b'\n')
-    subprocess.run(['sh', '-n'], input=helper, check=True, capture_output=True)
-    bodies['bin/ksu-framework-boot'] = helper
-    records['bin/ksu-framework-boot'] = new_record(0o100755)
-    bodies['etc/sq2-ksu/ksud'] = ksu_userspace['ksud_bytes']
-    records['etc/sq2-ksu/ksud'] = new_record(0o100755)
-    bodies['etc/sq2-ksu/manager-verified.apk'] = ksu_userspace['apk_bytes']
-    records['etc/sq2-ksu/manager-verified.apk'] = new_record(0o100644)
-    bodies['etc/sq2-ksu/expected-version'] = f"{int(ksu_userspace['version_code'])}\n".encode('ascii')
-    records['etc/sq2-ksu/expected-version'] = new_record(0o100644)
-
-
-def install_ksu_modules(records, bodies, ksu_modules):
-    """Bundle validated KernelSU module zips into initramfs and wire one-time installer hook."""
-    if not ksu_modules:
-        return []
-    init = bodies['init']
-    require(init.count(ANCHOR) == 1 and init.count(KSU_MODULES_HOOK) <= 1,
-            'Unknown KSU modules boot handoff')
-    if KSU_MODULES_HOOK not in init:
-        init = init.replace(ANCHOR, KSU_MODULES_HOOK + ANCHOR)
-    bodies['init'] = init
-    helper = (ROOT / 'probe/test2/sq2-ksu-modules-boot').read_bytes().replace(b'\r\n', b'\n')
-    subprocess.run(['sh', '-n'], input=helper, check=True, capture_output=True)
-    bodies['bin/sq2-ksu-modules-boot'] = helper
-    records['bin/sq2-ksu-modules-boot'] = new_record(0o100755)
-    installed = []
-    for name, body in sorted(ksu_modules.items()):
-        require(body and name.endswith('.zip') and '/' not in name,
-                'Invalid KSU module archive name: ' + name)
-        rel = 'etc/sq2-ksu-modules/' + name
-        bodies[rel] = body
-        records[rel] = new_record(0o100644)
-        installed.append(rel)
-    return installed
-
-
 def install_userdata_growth(records, bodies, compiled_resize=None):
     import tempfile
     if compiled_resize is not None:
@@ -977,10 +991,13 @@ def install_userdata_growth(records, bodies, compiled_resize=None):
     for name in ('resize-userdata-partition','grow-image-userdata','surface-swap-boot'):
         records['bin/'+name]=new_record(0o100755)
 
-def assemble_runtime(private, output, compiled=None, graphics='hybrid', ksu_modules=None, camera=None, sensors=None, anonymous=False,
-                     runtime_replacements=None, graphics_inputs=None, suspend=None, compiled_helpers=None, typec=None, gnss=None, face=None, ksu_userspace=None,
-                     ota_version=None, source_commit=None, super_sha256='', vendor_build_prop=None):
+def assemble_runtime(private, output, compiled=None, graphics='hybrid', camera=None, sensors=None, anonymous=False,
+                     runtime_replacements=None, graphics_inputs=None, suspend=None, compiled_helpers=None, typec=None, gnss=None, face=None,
+                     ota_version=None, source_commit=None, super_sha256='', vendor_build_prop=None,
+                     with_custom_wallpaper=False, enable_fbe=True, venus_data=None):
     runtime = private/'full-image-runtime'
+    if (runtime/'BASE.json').exists():
+        raise ValueError('Partial runtime-base cannot be used for full-image')
     records = json.loads((runtime/'records.json').read_text())
     bodies = {name: b'' if rec[1][1] & 0o170000 == 0o040000 else (runtime/'files'/name).read_bytes()
               for name,rec in records.items()}
@@ -1035,11 +1052,10 @@ def assemble_runtime(private, output, compiled=None, graphics='hybrid', ksu_modu
     init = bodies['init']
     require(init.count(ANCHOR) == 1, 'Unknown Android handoff')
     init = re.sub(rb'(?m)^(\s*el2-terminal-autostart)[ \t]+[0-9]+(?=[ \t]*(?:>|&|\n|$))',rb'\1',init)
-    if HOOK not in init:
-        init = init.replace(ANCHOR,HOOK+ANCHOR)
-    bodies['init'] = init
-    bodies['bin/apply-single-user'] = (ROOT/'probe/test2/apply-single-user').read_bytes().replace(b'\r\n',b'\n')
-    records['bin/apply-single-user'] = new_record(0o100755)
+    bodies['init'] = strip_legacy_single_user(init)
+    for legacy_rel in (*LEGACY_SINGLE_USER_PATHS, LOCKSCREEN_PATH, 'bin/apply-user0-home'):
+        bodies.pop(legacy_rel, None)
+        records.pop(legacy_rel, None)
     bodies['bin/apply-device-info'] = (ROOT/'probe/test2/apply-device-info').read_bytes().replace(b'\r\n', b'\n')
     records['bin/apply-device-info'] = new_record(0o100755)
     install_irq_balance(records, bodies)
@@ -1159,20 +1175,17 @@ def assemble_runtime(private, output, compiled=None, graphics='hybrid', ksu_modu
     install_p010_stage(records, bodies, new_record)
     from runtime_boot_policy import apply
     apply(bodies)
-    from full_image_home import apply as apply_home
-    apply_home(records, bodies, new_record)
-    install_default_wallpaper(private, records, bodies)
-    if ksu_modules is None and graphics == 'hybrid':
-        priv_df = private / 'ksu-modules' / 'device_faker.zip'
-        if priv_df.is_file():
-            from build_device_faker_fork import validate_device_faker_zip
-            df_bytes = priv_df.read_bytes()
-            validate_device_faker_zip(df_bytes)
-            ksu_modules = {'device_faker.zip': df_bytes}
-    if ksu_userspace:
-        install_ksu_userspace(records, bodies, ksu_userspace)
-    if ksu_modules:
-        install_ksu_modules(records, bodies, ksu_modules)
+    if with_custom_wallpaper:
+        install_default_wallpaper(private, records, bodies)
+    else:
+        bodies['init'] = strip_wallpaper_from_init(bodies['init'])
+        bodies.pop(WALLPAPER_PATH, None)
+        records.pop(WALLPAPER_PATH, None)
+    bodies['init'] = strip_ksu_from_init(bodies['init'])
+    for rel in list(bodies):
+        if rel in KSU_EXACT_PATHS or rel.startswith(KSU_PREFIXES):
+            bodies.pop(rel, None)
+            records.pop(rel, None)
     install_userdata_growth(records, bodies, compiled_helpers.get('bin/resize-userdata-partition'))
     if camera is not None:
         from full_image_camera import install
@@ -1332,7 +1345,9 @@ def build(args, compile_kernel):
     compiled=reuse['kernel'] if reuse else None
     kernel_build_dir = None
     kernel_cross = None
-    ksu_next_info = None
+    kernel_ksu_strip_report = None
+    with_custom_wallpaper = bool(getattr(args, 'with_custom_wallpaper', False))
+    enable_fbe = False
     patch_report = None
     if args.kernel_mode=='source' and not reuse:
         source=private/'kernel-6.18/source'
@@ -1346,17 +1361,6 @@ def build(args, compile_kernel):
         extracted.mkdir(parents=True)
         with tarfile.open(source/recipe['archive']) as archive:
             archive.extractall(extracted,filter='data')
-        if not getattr(args, 'skip_ksu_upgrade', False):
-            from build_ksu_next import apply_to_kernel_source, resolve_latest_ksu_next
-            ksu_next_info = resolve_latest_ksu_next(
-                explicit_src=getattr(args, 'ksu_next_src', None),
-            )
-            apply_to_kernel_source(
-                extracted / 'kernel',
-                ksu_next_info['src_dir'],
-                tag=ksu_next_info['tag'],
-                version_code=ksu_next_info['version_code'],
-            )
         for patch in sorted((ROOT/'patches/spx-portable-boot').glob('*.patch')):
             run(['patch','--batch','--forward','--fuzz=0','-p1','-i',patch],
                 cwd=extracted/'kernel')
@@ -1404,9 +1408,13 @@ def build(args, compile_kernel):
             with tarfile.open(private/'kernel-6.18/toolchain.tar.gz') as archive:
                 archive.extractall(toolchain,filter='data')
             cross=str(toolchain/'usr/bin/aarch64-linux-gnu-')
-        kernel_cross = cross
+        kernel_config_path, kernel_ksu_strip_report = prepare_source_kernel_config(
+            extracted / 'kernel',
+            args.output,
+            DEFAULT_KERNEL_CONFIG,
+        )
         run([sys.executable,ROOT/'scripts/build.py','compile','--source',extracted/'kernel',
-             '--external-sources',extracted/'external','--config',DEFAULT_KERNEL_CONFIG,
+             '--external-sources',extracted/'external','--config',kernel_config_path,
              '--build-dir',build_dir,'--output',compiled,'--cross-compile',cross,
              '--jobs',str(args.jobs),'--build-only'])
     if camera is not None and compiled and not reuse:
@@ -1476,24 +1484,6 @@ def build(args, compile_kernel):
         elif prebuilt_wifi_efi.is_file():
             (bundle / 'qebspilaa64.efi').write_bytes(prebuilt_wifi_efi.read_bytes())
             wifi_mpss_efi_source = str(prebuilt_wifi_efi)
-    ksu_modules = {}
-    ksu_modules_meta = None
-    device_faker_meta = None
-    if args.graphics == 'hybrid':
-        from build_ksu_modules import resolve_default_ksu_modules
-        ksu_modules, ksu_modules_meta = resolve_default_ksu_modules(
-            private=private,
-            skip_zygisk_next=bool(getattr(args, 'skip_zygisk_next', False)),
-            zygisk_next_zip=getattr(args, 'zygisk_next_zip', None),
-            skip_game_opt=bool(getattr(args, 'skip_game_opt', False)),
-            game_opt_zip=getattr(args, 'game_opt_zip', None),
-            skip_device_faker=bool(getattr(args, 'skip_device_faker', False)),
-            device_faker_zip=getattr(args, 'device_faker_zip', None),
-            device_faker_src=getattr(args, 'device_faker_src', None),
-            kernel_dir=kernel_build_dir,
-            cross_compile=kernel_cross,
-        )
-        device_faker_meta = ksu_modules_meta.get('device_faker_fork')
     # Both prebuilt and source default builds must contain the accepted sleep
     # fix. Source mode selects this build's module, never a same-release donor.
     from full_image_suspend import load as load_suspend
@@ -1536,8 +1526,6 @@ def build(args, compile_kernel):
         bundle/'initramfs.cpio.gz',
         compiled,
         graphics=args.graphics,
-        ksu_modules=ksu_modules,
-        ksu_userspace=ksu_next_info,
         camera=camera,
         sensors=sensors,
         suspend=suspend,
@@ -1551,13 +1539,15 @@ def build(args, compile_kernel):
         ota_version=getattr(args, 'ota_version', None),
         source_commit=source_commit,
         vendor_build_prop=mica_vendor_build_prop,
+        with_custom_wallpaper=with_custom_wallpaper,
+        enable_fbe=enable_fbe,
     )
     esp_only = bool(getattr(args, 'esp_only', False))
     from disk_image import build as disk_build
     disk_args=argparse.Namespace(output=args.output/'disk',template=template,recovery_zip=None,
         resources=private,private_root=private,prepared_bundle=bundle,
-        single_user_initramfs=bundle/'initramfs.cpio.gz',
-        expected_single_user_sha256=None,
+        initramfs=bundle/'initramfs.cpio.gz',
+        expected_initramfs_sha256=None,
         size_gib=getattr(args, 'size_gib', None),
         esp_mib=getattr(args, 'esp_mib', None),
         super_mib=getattr(args, 'super_mib', None),
@@ -1611,7 +1601,18 @@ def build(args, compile_kernel):
         ),
         source_commit=source_commit,
         build_time_parent_initramfs_used=False,postbuild_tests_performed=not esp_only,
-        private_identity_present=False, first_setup_preserved=False, first_setup_skipped=True, target_models=["sq1", "sq2"],
+        private_identity_present=False,
+        user_policy='stock-hsum',
+        ksu_enabled=False,
+        kernel_purity=build_kernel_purity_report(
+            bundle/'Image',
+            source_ksu_stripped=kernel_ksu_strip_report,
+        ),
+        custom_wallpaper_enabled=with_custom_wallpaper,
+        fbe_enabled=enable_fbe,
+        first_setup_preserved=True,
+        first_setup_skipped=False,
+        target_models=["sq1", "sq2"],
         graphics=args.graphics,graphics_boot_option=graphics_token,
         graphics_report=graphics_report,
         ota=ota_report,
@@ -1619,9 +1620,6 @@ def build(args, compile_kernel):
         hall_lid_enabled=hall_lid_enabled,
         typec_enabled=True, lower_usb_default='auto',
         suspend_module_source=('matched-incremental-rebuild' if reuse else 'fresh-compiled') if compiled else 'image-paired-prebuilt',
-        ksu_next=({k: str(v) if isinstance(v, Path) else v for k, v in ksu_next_info.items() if not k.endswith('_bytes')} if ksu_next_info else None),
-        ksu_modules=ksu_modules_meta,
-        device_faker_fork=device_faker_meta,
         sensors_enabled=sensors is not None,
         wifi_mpss=(
             dict(wifi_mpss[1], efi_source=wifi_mpss_efi_source)

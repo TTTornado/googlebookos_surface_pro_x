@@ -15,7 +15,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from single_user_payload import ANCHOR, HOOK, cpio_module
+from stock_user_payload import ANCHOR, cpio_module
 import disk_image
 import runtime_boot_policy
 
@@ -944,7 +944,6 @@ class S2IdleHygieneTests(unittest.TestCase):
 
     def test_disk_image_wires_service_hygiene_and_rtl_nic(self):
         init_src = (ROOT / 'probe/test2/init-googlebook-native').read_bytes().replace(b'\r\n', b'\n')
-        init_src = init_src.replace(ANCHOR, HOOK + ANCHOR, 1)
         gpu_src = (ROOT / 'probe/test2/prepare-native-gpu').read_bytes().replace(b'\r\n', b'\n')
         # Simulate base initramfs whose prepare-native-gpu predates rtl_nic staging
         old_gpu = gpu_src.replace(
@@ -955,7 +954,6 @@ class S2IdleHygieneTests(unittest.TestCase):
         )
         entries = {
             'init': (0o100755, init_src),
-            'bin/apply-single-user': (0o100755, b'#!/bin/busybox sh\n'),
             'bin/prepare-native-gpu': (0o100755, old_gpu),
             'bin/lab-input-posture': (0o100755, b'#!/bin/busybox sh\n'),
             'bin/spx-lower-usb': (0o100755, b'#!/bin/sh\n'),
