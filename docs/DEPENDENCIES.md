@@ -187,7 +187,7 @@ git clone private/dependency-import/repositories/hexagonrpc.bundle upstream/hexa
 git -C upstream/hexagonrpc checkout --detach da7a3742ab8d5273a281b70ee11f16fb2cb6a690
 ```
 
-`device_faker` config is provided separately as `device_faker_config.bundle`; submodules for other repos must be prepared per their gitlinks. Unpack/build NDK/SDK ZIPs and Mesa tarballs per [CAMERA-BUILD](CAMERA-BUILD.md) and [SENSORS](SENSORS.md).
+For NDK/SDK ZIP and Mesa tar inputs, see [CAMERA-BUILD](CAMERA-BUILD.md) and [SENSORS](SENSORS.md).
 
 ### Import a standalone Surface recovery export
 

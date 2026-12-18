@@ -20,15 +20,10 @@
   <p>
     <img src="https://img.shields.io/badge/Target-Surface_Pro_X_SQ1%2FSQ2-0078D4?style=flat-square" alt="目标设备：Surface Pro X SQ1/SQ2" />
     <img src="https://img.shields.io/badge/Arch-ARM64-blueviolet?style=flat-square" alt="架构：ARM64" />
-    <img src="https://img.shields.io/badge/Baseline-Android_17_mica_16833189_(286.R2)-3DDC84?style=flat-square" alt="系统基线：Android 17 mica 16833189 (286.R2)" />
+    <img src="https://img.shields.io/badge/Baseline-Android_17_mica_16471258-3DDC84?style=flat-square" alt="P0 系统基线：Android 17 Mica 16471258" />
     <img src="https://img.shields.io/badge/Kernel-Linux_6.18.60-FCC624?style=flat-square" alt="内核：Linux 6.18.60" />
     <img src="https://img.shields.io/badge/Graphics-Hybrid_Mesa_%2B_QTI-orange?style=flat-square" alt="图形栈：Hybrid Mesa + QTI" />
     <img src="https://img.shields.io/badge/License-MIT_%2F_Multi--SPDX-blue?style=flat-square" alt="协议：MIT / 多协议 SPDX" />
-  </p>
-
-  <p>
-    <a href="https://drive.google.com/drive/folders/1uVAA6UnydSyUHQAO8Y5rTm8SxZ62Zykr"><img src="https://img.shields.io/badge/Google_Drive-%E9%95%9C%E5%83%8F%E4%B8%8B%E8%BD%BD-4285F4?style=flat-square&logo=googledrive&logoColor=white" alt="Google Drive：镜像下载" /></a>
-    <a href="https://pan.baidu.com/s/51GjLdmTGir0PelomZvboYw"><img src="https://img.shields.io/badge/%E7%99%BE%E5%BA%A6%E7%BD%91%E7%9B%98-%E9%95%9C%E5%83%8F%E4%B8%8B%E8%BD%BD-06A7FF?style=flat-square&logo=baidu&logoColor=white" alt="百度网盘：镜像下载" /></a>
   </p>
 </div>
 
@@ -36,7 +31,7 @@
 
 ## 架构与概览
 
-**Googlebook OS on Surface Pro X** 是面向 Microsoft Surface Pro X SQ1 与 SQ2 的 ARM64 Android 17 桌面系统移植，基于 `mica 16833189`（`CL3B.260622.286.R2`）与 Linux `6.18.60` 内核构建。
+**Googlebook OS on Surface Pro X** 面向 Microsoft Surface Pro X SQ1 和 SQ2。当前 P0 镜像基于 Android 17 Mica `16471258` 和 Linux `6.18.60`，保留原厂多用户、首次设置和登录流程，默认启用 ext4 FBE v2。
 
 项目维护一套统一镜像，同时覆盖 SQ1 与 SQ2：
 
@@ -44,11 +39,9 @@
 - **混合图形与显示栈**：EGL / GLES 与默认桌面由 Mesa Freedreno / Turnip 驱动；Vulkan 通过双 Vulkan 路由器按应用策略在 Turnip 与高通原生 Vulkan 之间切换，并为普通应用启用 `VM_BIND`；显示合成与内存分配由 QTI Display / HWC / SDM 与 Gralloc 协同完成。
 - **多媒体与硬件子系统**：集成 OMX 与 Venus 硬件视频编解码、音频路由、V4L2/CAMSS 与软件 ISP 摄像头、SLPI 传感器、IPTSd 触控与手写笔、双 Type-C 多屏输出、Wi-Fi 热点、QMI LOC GNSS、霍尔合盖休眠、OV7251 850nm 红外人脸解锁以及系统[高级设置](docs/ADVANCED-SETTINGS.zh-CN.md)。
 
-### 预构建镜像下载
+### 当前构建与验证范围
 
-- **更新日志**：[docs/RELEASE-NOTES.zh-CN.md](docs/RELEASE-NOTES.zh-CN.md) · [GitHub Releases](https://github.com/lhf1a/googlebookos_surface_pro_x/releases)
-- **Google Drive**：[surface_pro_x_gbos_images](https://drive.google.com/drive/folders/1uVAA6UnydSyUHQAO8Y5rTm8SxZ62Zykr)
-- **百度网盘**：https://pan.baidu.com/s/51GjLdmTGir0PelomZvboYw
+本分支已在本地构建整盘镜像和全量 OTA，尚未完成真机验收。下方兼容性和性能数据来自历史版本，不能据此确认当前镜像的硬件支持。请使用本分支[标准构建流程](docs/STANDARD-BUILD.zh-CN.md)，旧版迁移限制见[更新说明](docs/RELEASE-NOTES.zh-CN.md)。
 
 ```mermaid
 flowchart LR
@@ -79,7 +72,6 @@ flowchart LR
 | :--- | :---: | :---: |
 | **UEFI / NVMe / USB 启动与存储** | ✅ 可用 | ✅ 可用 |
 | **音频：扬声器 / 麦克风 / USB-C** | ✅ 可用 | ✅ 可用 |
-| **Root / KernelSU** | ✅ 可用 | ✅ 可用 |
 | **Android 桌面与图形：GLES / Vulkan** | 🟡 部分可用 | 🟡 部分可用 |
 | **视频编解码：OMX / Venus** | ✅ 可用 | ✅ 可用 |
 | **摄像头：前置 / 后置** | ✅ 可用 | ✅ 可用 |
@@ -124,11 +116,11 @@ flowchart LR
 
 ## 真机部署指南
 
-可从网盘下载预构建的 8 GiB 整盘镜像压缩包，或通过源码自行构建。首次正常启动会自动将 `userdata` 扩展至目标磁盘剩余空间。
+使用本分支构建的 8 GiB 整盘镜像制作安装介质。首次正常启动时，`userdata` 会扩展到目标磁盘的剩余空间。
 
 > [!CAUTION]
 > **操作前请务必备份 Windows 系统与 BitLocker 恢复密钥。**
-> - 如需保留 Windows，请使用下方的 Windows 同盘双启动脚本，或刷入外接 USB 磁盘。
+> - 如需保留内置 NVMe 上的 Windows，请刷入外接 USB 磁盘启动。
 > - 启动时请确保只连接一块已刷入本系统的磁盘。
 
 ### 1. 前置准备
@@ -153,43 +145,29 @@ flowchart LR
 python3 tools/deploy-experimental-usb.py --manifest MANIFEST --layout LAYOUT --image IMAGE
 ```
 
-#### 方案 D：Windows 同盘双启动脚本
-以管理员身份运行 `tools/Install-GooglebookDualBoot.cmd`，或在管理员 PowerShell 中执行：
-
-```powershell
-# 查看磁盘与双启动状态
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Install-GooglebookDualBoot.ps1 -Action Status
-
-# 本机同盘安装双系统
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Install-GooglebookDualBoot.ps1 -Action Install -ImagePath D:\surface-pro-x-6.18-hybrid-generic.img.gz -TargetDiskNumber 0 -ShrinkOSVolumeGB 32
-
-# 切换默认启动系统
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Install-GooglebookDualBoot.ps1 -Action SwitchDefault -DefaultOS Windows
-```
-
-#### 方案 E：USB LiveCD 模式写入内置硬盘
+#### 方案 D：USB LiveCD 模式写入内置硬盘
 从外接 USB 启动并完成触控校准后，接通电源并在 **高级设置 -> 写入内置硬盘**（[ADVANCED-SETTINGS](docs/ADVANCED-SETTINGS.zh-CN.md)）中选中内置 NVMe。确认操作——此操作会清空内置盘全部现有分区含 Windows，且不迁移 USB 盘上的 `userdata`——待 5 分区 GPT 重建、SHA-256 校验与独立 UEFI 写入完成后点击 **立即关机**，**拔出 USB 盘**再开机即可。
 
 ### 3. 启动与首次开机
 
 1. 关机后按住音量减与电源键从 USB 启动，或在 UEFI 中调整启动顺序。
 2. GRUB 菜单默认启动 Android 17 桌面，也可选择救援模式或关机。
-3. 首次启动会自动跳过初始向导并运行触控校准向导，进入桌面最长可能需要约 15 分钟，请保持供电。
+3. 首次启动请完成原厂设置并登录。触控校准默认手动启动，管理员可在 **高级设置 → 触摸 → 重新校准** 中打开向导。
 
 ### 4. 已有系统的升级（OTA 与 ADB）
 
-- **设备端 OTA 升级**：打开 **系统设置 -> 系统更新**（或 **高级设置 -> 系统更新**），选择 `.tar.gz` 升级包或 `.img` / `.img.gz` 整盘镜像，可选择 **保留用户数据**（保留 `/data`、触控校准、设置与 `grub.cfg`）或 **清除数据并重装**。
-- **PC 端 ADB 一键升级**：Windows 运行 `tools/Upgrade-GooglebookViaAdb.cmd` / `.ps1`，Linux / macOS 运行 `tools/upgrade-googlebook-via-adb.sh`，详见 [OTA-HANDOFF](docs/OTA-HANDOFF.zh-CN.md)。
+- **设备端 OTA 升级**。在系统设置或高级设置中打开“系统更新”。保留数据需要新版清单（schema 2）的 `.tar.gz` 包，且设备必须能确认原厂 HSUM 和 ext4 FBE v2。旧单用户或未知策略无法保留升级。系统更新和 ADB 只接受 OTA 包，整盘镜像用于制作安装或救援介质。拒绝升级不会自动清盘。
+- **电脑端 ADB 升级**仅适用于设备端有 UID 0 命令权限的调试环境，详见 [OTA-HANDOFF](docs/OTA-HANDOFF.zh-CN.md)。
 
 ---
 
 ## 调试与开发
 
-系统内置 **高级设置**（`SurfaceAdvancedControl.apk`），提供免手动 KernelSU 授权的调试与硬件调优能力（详见 [ADVANCED-SETTINGS](docs/ADVANCED-SETTINGS.zh-CN.md)）：
+内置的[高级设置](docs/ADVANCED-SETTINGS.zh-CN.md)提供硬件调节与调试功能。设备级写入需要当前用户具有管理员权限。
 
 - **IP 展示与网络 ADB（`TCP 5555`）**：实时查看 LAN / VM IP，一键持久化开关网络 ADB（`adb connect <LAN_IP>:5555`，开启 `ro.adb.secure=1` 授权）；关闭时自动保留 `tcp:localhost:5555`，不影响下口有线 `adb-usb-bridge`。
 - **initramfs `root` SSH（`TCP 22`）**：开关早期命名空间 Dropbear SSH（默认锁定 `root` 密码），支持应用内密码/公钥管理及 `/root/.ssh` 软链持久化（开发机可直接 `ssh-copy-id root@<LAN_IP>`）。
-- **下口 USB ADB 与 GRUB 救援模式**：**下方** Type-C 接口支持有线 `adb devices`（[TYPEC](docs/TYPEC.zh-CN.md)）。若系统进桌面异常，可在 GRUB 选择 **救援模式**（`spx-rescue` / `sq2.rescue=1`）启用内置 USB 网卡驱动、`wifi-tui` 配网与端口 `22` SSH（[BUILD](docs/BUILD.zh-CN.md#7-边界)）。
+- **下口 USB ADB 与 GRUB 救援模式**：**下方** Type-C 接口支持有线 `adb devices`（[TYPEC](docs/TYPEC.zh-CN.md)）。若系统进桌面异常，可在 GRUB 选择 **救援模式**（`spx-rescue` / `sq2.rescue=1`）启用内置 USB 网卡驱动、`wifi-tui` 配网与端口 `22` SSH（[BUILD](docs/BUILD.zh-CN.md#7-边界)）。 **救援模式使用固定的 root SSH 密码，仅在可信网络中启用。**
 
 ---
 
@@ -198,20 +176,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Install-GooglebookDu
 > [!IMPORTANT]
 > 专有 OEM 固件、恢复产物及第三方闭源库不随 Git 分发，需按流程采集后置于本地私有输入目录。
 
-### 第一步：在 Windows 版 Surface Pro X 上采集依赖
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Prepare-HybridDependencies.ps1 -Output D:\spx-deps -Plan
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Prepare-HybridDependencies.ps1 -Output D:\spx-deps -IncludeThirdParty
-```
-
-### 第二步：在 Linux x86_64 上导入并构建
-
-```sh
-python3 scripts/import-hybrid-dependencies.py --archive downloads/spx-deps.tar --sha256 SHA256 --output private/dependency-import
-python3 scripts/build-spx-camera-bundle.py --inputs private/camera-build.json --output out/camera-from-source
-python3 scripts/build.py --private-root PREPARED_INPUTS --output FRESH_LINUX_OUTPUT --jobs 8
-```
+请按[外部依赖说明](docs/DEPENDENCIES.zh-CN.md)准备恢复包、硬件文件和本地签名密钥，再按[标准构建流程](docs/STANDARD-BUILD.zh-CN.md)生成整盘镜像和 OTA。使用 `python3 scripts/build.py doctor --inputs` 检查已制备的输入。
 
 ### 仓库目录结构
 
@@ -225,7 +190,7 @@ python3 scripts/build.py --private-root PREPARED_INPUTS --output FRESH_LINUX_OUT
 ├── scripts/               # 构建流水线与开发脚本
 ├── source-dependencies/
 ├── tests/
-├── tools/                 # 用户侧刷机、双启动与 ADB 升级脚本
+├── tools/                 # 用户侧刷机与 ADB 升级脚本
 └── upstream/
 ```
 
@@ -234,9 +199,10 @@ python3 scripts/build.py --private-root PREPARED_INPUTS --output FRESH_LINUX_OUT
 ## 文档索引
 
 ### 构建、依赖与部署
-- [RELEASE-NOTES](docs/RELEASE-NOTES.zh-CN.md) — 版本发布与更新日志（`v0.7.0`–`v1.0.1`）
+- [更新说明与迁移限制](docs/RELEASE-NOTES.zh-CN.md)
 - [BUILD](docs/BUILD.zh-CN.md)
 - [STANDARD-BUILD](docs/STANDARD-BUILD.zh-CN.md)
+- [项目状态](docs/PROJECT_STATUS.md) · [开发路线图](docs/ROADMAP.md)
 - [DEPENDENCIES](docs/DEPENDENCIES.zh-CN.md)
 - [IMAGE](docs/IMAGE.zh-CN.md)
 - [DEVELOPMENT](docs/DEVELOPMENT.zh-CN.md)
@@ -263,7 +229,6 @@ python3 scripts/build.py --private-root PREPARED_INPUTS --output FRESH_LINUX_OUT
 - [BLUETOOTH-INPUT](docs/BLUETOOTH-INPUT.zh-CN.md)
 - [SUSPEND](docs/SUSPEND.zh-CN.md)
 - [UNRESTRICTED-POWER](docs/UNRESTRICTED-POWER.zh-CN.md)
-- [ROOT-MANAGEMENT](docs/ROOT-MANAGEMENT.zh-CN.md)
 - [DEFAULT-DISPLAY-DENSITY](docs/DEFAULT-DISPLAY-DENSITY.zh-CN.md)
 - [PAGE-MODE-NOTIFICATION](docs/PAGE-MODE-NOTIFICATION.zh-CN.md)
 - [外部内核模块归档](source-dependencies/kernel-6.18/README.md)
@@ -272,5 +237,5 @@ python3 scripts/build.py --private-root PREPARED_INPUTS --output FRESH_LINUX_OUT
 
 ## 致谢与免责声明
 
-- 衷心感谢 **linux-surface**、**Mesa Freedreno / Turnip**、**AOSP / Googlebook**、**Cuttlefish**、**QTI CAF** 与 **KernelSU Next** 等上游开源项目与社区开发者的贡献；本项目基于上述成果构建，各组件版权与许可归原著作权人所有。
+- 衷心感谢 **linux-surface**、**Mesa Freedreno / Turnip**、**AOSP / Googlebook**、**Cuttlefish**、**QTI CAF** 等上游开源项目与社区开发者的贡献；本项目基于上述成果构建，各组件版权与许可归原著作权人所有。
 - **开源协议**：采用分目录 / SPDX 多协议模式，上游及已标注文件保留原协议，本仓未另行标注的原创脚本与工具默认采用 MIT 协议，详见 [LICENSE](LICENSE)。

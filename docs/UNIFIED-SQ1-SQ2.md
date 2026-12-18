@@ -1,35 +1,14 @@
-> The sole current build entry point has switched to 6.18 LTS; see [BUILD](BUILD.md). The default profile includes the LTE/Radio delta while Mesa fallback remains non-LTE; see [LTE Current Path](LTE-PRODUCT.md). The 6.3.8 command below is kept for historical reference.
+# Unified SQ1 and SQ2 build
 
-# SQ1 / SQ2 Unified Build
+The standard build produces one 8 GiB disk image. Both models share Linux 6.18.60, kernel modules, the initramfs and Android system slices. First boot preserves stock setup. The image excludes lab accounts and SSH identities.
 
-## Platform Inputs and Decisions
+## Boot and model differences
 
-| Input | Observation | Decision |
-| --- | --- | --- |
-| ESP | Windows FAT UUID `2010-259C`, 256GB GPT | SQ2's `B027-0512` cannot locate it; do not write Windows ESP into Android installer |
-| Android layout | No Android partitions on queried SQ1 Windows disk | SQ1 build targets the offline 20GiB Android image template `B026-1027` |
-| Platform | SC8180X family; IORT `acfe9033…` matches SQ2 | Share platform implementation |
-| TCB | `195997cf…`, matches pinned TCB | Reuse pinned input |
-| MPSS / CDSP | `9ec7b6c6…` / `2a276b79…` match Linux pins | Reuse pinned blobs |
-| ADSP | Windows `09c06fe8…` spans 28MiB vs 26MiB DT carveout | Retain fitting Linux `2703ceb6…` blob |
-| Video | Microsoft 00079 and Linux 00042 differ, both span 5 MiB | [Build matching components](DEPENDENCIES.md#prepare-venus). Keep 00042 as baseline pending 00079 device tests |
-| Firmware version | SQ1 UEFI `4.234.140` | Recorded for reference |
+- **Model selection**. GRUB offers normal and rescue entries. The [EFI router](../probe/virtualization/spx-model-select.c) selects boot files using the detected model.
+- **Device trees**. The [profile generator](../scripts/full_image_models.py) reads the DTB from the current kernel build. GPU limits are 661 MHz for SQ1 and 700 MHz for SQ2. High CPU frequency steps and IPA nodes still need comparison.
+- **Cellular hardware**. LTE and Wi-Fi-only MPSS files have separate paths. Selection depends on local hardware, so the SoC alone cannot determine the variant. Calibration data stays on the device.
+- **Firmware pairing**. P0 uses Venus 00079 from Microsoft recovery media. EL2 still requires matching boot files supplied explicitly. See [EFI inputs](DEPENDENCIES.md#prepare-efi).
 
-The original SQ2 DT is unchanged. The SQ1 derived candidate modifies only the model label and frequency policy: removes GPU700 and the two >3GHz CPU OPPs, using GPU661/RPMh416 and big CPU max 2995.2MHz. Reserved memory, firmware names, SMMU/interrupt/topology data, and thermal trips remain identical.
+## Build and validation
 
-## Build Entry Point and Shared Baseline
-
-```sh
-python3 scripts/build-source-boot.py --machine both \
-  --sealed-input private/unified-input --output out/unified-boot
-```
-
-`--machine sq1` and `--machine sq2` select a single profile, defaulting to SQ2. `--rebuild-components` forwards to the mainline component-rebuild backend; `--legacy-el1` is unchanged.
-
-Both profiles share initramfs `957b5ee6…` and Image `c1ef559f…`, including all USB modules, USB input, Wi-Fi/BT policies, FUSE, screen-only, audio `92852a7b…` + WSA881x `b165ca2c…`, HAL `774cd7e7…`, no-TZ video, KSU/KVM/AVF preparation, manual Terminal, thermal/battery/touch fixes, and Qualcomm Vulkan / Mesa options. SQ1 keeps the same kernel/module ABI without LTE lab drivers or experimental DT.
-
-The SQ1 donor is hash-pinned and used only for its Android-image storage/growth implementation and lab SSH identity, retained in the final credential-only member. SQ2 keeps `user10` autologin; SQ1 does not assume that account exists. Each profile produces default Qualcomm Vulkan and Mesa fallback entries with `sq2.el2=1`, native 60Hz, and screen-only/nohibernate; SQ1 launcher copies receive equal-length directory-token changes only.
-
-## Outputs
-
-Each output contains `SQ1/` and/or `SQ2/`, an EFI payload pair, pinned firmware, `grub.cfg`, `SHA256SUMS`, and build audit. Artifacts contain private firmware and lab identities and must remain in ignored `private/` / `out/`; the build does not modify existing 20GiB whole-disk images or replace shared GRUB firmware.
+Follow the [standard build guide](STANDARD-BUILD.md). Check `BOARD-SOURCE.json`, `FULL-IMAGE.json` and `disk/LAYOUT.json` in the output directory. P0 passed offline checks and image readback. Cold boot, rescue, networking and suspend still require hardware testing on both models. See the [roadmap](ROADMAP.md).

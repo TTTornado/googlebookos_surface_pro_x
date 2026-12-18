@@ -12,7 +12,7 @@ Unified fetch manifest: `configs/hybrid-dependencies.json`; Windows preparation 
 
 OEM firmware such as Surface audio and SLPI are shared hardware inputs separate from the Android runtime sources above. See [IMAGE](IMAGE.md) for image artifact details.
 
-Public kernel rebuild inputs are listed in `configs/hybrid-kernel-source.json`. The external archive contains source code and three DT overlays corresponding to adjacent DTS files, without OEM firmware, ELFs, driver binaries, or credentials; see [Archive Notes](../source-dependencies/kernel-6.18/README.md) for scope. Original copyrights and licenses remain intact, and the KernelSU LICENSE is included in the kernel patches.
+Public kernel rebuild inputs are listed in `configs/hybrid-kernel-source.json`. The external archive contains source code and three DT overlays corresponding to adjacent DTS files, without OEM firmware, ELFs, driver binaries, or credentials; see [Archive Notes](../source-dependencies/kernel-6.18/README.md) for scope. Original copyrights and licenses remain intact.
 
 ---
 

@@ -35,12 +35,20 @@ python3 scripts/build.py --private-root PREPARED_INPUTS --output FRESH_LINUX_OUT
 
 前台用户可以查看状态、为自己的应用选择 Vulkan 驱动。修改全局设置、写入触摸校准、执行 OTA 或内盘安装需要当前用户具有 Android 管理员标志（`FLAG_ADMIN`）。用户编号 0 和 10 均不自动获得权限，无需切换到后台系统用户。助手在处理写请求时重新核对前台用户，身份不符或无法确认所需权限时拒绝写入。即使开启自动校准，也要等管理员完成首次设置才会弹出向导。
 
-`full-image` 统一从无 KSU 纯净内核源码编译（快速增量重建可使用 `--reuse-components`；`patches/kernel-6.18-surface-baseline.patch` 与 `configs/kernel-6.18-hybrid.config` 已完全移除 KernelSU 源码与配置），产出完全纯净的原厂 Googlebook OS：保留原厂 HSUM 多用户体系与 SetupWizard/登录流程、默认启用 `/data` 的 ext4 FBE v2（`fileencryption=aes-256-xts:aes-256-cts:v2`）、移除锁屏伪造覆盖并保持触摸校准默认手动（仅当内核命令行含 `sq2.calibration_autolaunch=1` 时自动拉起）。已从构建链移除 `--with-ksu`、`--kernel-mode prebuilt` 及 KSU 模块打包选项（如有需要可在构建后自行后期修补安装）；`FULL-IMAGE.json` 会记录 `kernel_purity`（可用 `python3 tools/kernel_purity_audit.py --image <Image> --initramfs <initramfs.cpio.gz> --strict-clean --json` 严格复核）：
+`full-image` 默认从源码编译不含 KernelSU 的内核，保留 HSUM、首次设置、登录和锁屏，默认启用 ext4 FBE v2。
+
+`FULL-IMAGE.json` 的 `kernel_purity` 记录内核和启动包检查结果。可独立复核。
+
+```sh
+python3 tools/kernel_purity_audit.py --image IMAGE_PATH --initramfs INITRAMFS_PATH --strict-clean --json
+```
+
+可选构建参数
 
 - `--with-custom-wallpaper`：挂载 `DefaultWallpaperOverlayMica.apk`。
 - `--disable-fbe`：不在 fstab 中注入 `fileencryption=aes-256-xts:aes-256-cts:v2`（仅限调试）。
 
-若要将公开 `pre2` 发布包中的 `EFI/SQ2Nat/initramfs.cpio.gz` 转换为纯净原厂基线（需 Python 3.11+ 与 `sh`，先从 `ota-files.tsv` 校验 SHA-256，并在隔离的全新 userdata 上使用）：
+仅在检查旧归档时使用下面的 `stock-user` 命令。它只转换 initramfs，不会替换旧内核。标准构建可跳过此步骤。使用 Python 3.11+ 和 `sh`，先从 `ota-files.tsv` 核对 SHA-256。
 
 ```sh
 python3 scripts/build.py stock-user --base initramfs.cpio.gz \
@@ -48,10 +56,10 @@ python3 scripts/build.py stock-user --base initramfs.cpio.gz \
   --output out/stock-user-clean/initramfs.cpio.gz
 ```
 
-`stock-user` 默认剥离遗留单用户、强制 user 0 `HOME`、跳过首次设置及锁屏覆盖脚本，无条件剥离 KernelSU 用户态组件与自定义壁纸，开启 `/data` FBE v2，并同步适配多用户与 `FLAG_ADMIN` 权限校验的 `touch-calibration-boot`、`spx-advanced-control-boot`、`spx-ota-boot`（可选参数：`--with-wallpaper`、`--disable-fbe`、`--no-sync-helpers`）。
+`stock-user` 用于核对旧归档。默认清理强制单用户、指定桌面、跳过设置、覆盖锁屏和应用提权的旧脚本，启用 FBE v2 并同步多用户助手。该命令不迁移旧用户数据。
 
 - 验证边界：隔离 QEMU 环境下已通过原厂 `SyntheticPasswordManager` + `gatekeeper_nonsecure` + `keystore2`/`sq2_keymint` + `vold` ext4 FBE v2 三轮冷启动验证（`out/research/android-fbe/FRAMEWORK.md`），但包含 SetupWizard、登录与用户切换的完整图形链路仍待 SQ1/SQ2 实机验收。
-- 使用已授权的 ADB 连接，在首次设置前、切换用户后和重启解锁后分别运行 `python3 tools/stock_user_status.py -s <设备序列号>`。只读 JSON 快照区分前台用户、设置完成、用户解锁、服务进程和加密属性（`null` 表示不可读或未知）。`pre2` 底包使用软件 Gatekeeper 和 KeyMint，解锁及加密测试通过不代表具备硬件级凭据保护，请仅使用测试账号和无敏感内容的空白数据分区。
+- 使用已授权的 ADB 连接，在首次设置前、切换用户后和重启解锁后分别运行 `python3 tools/stock_user_status.py -s <设备序列号>`。只读 JSON 快照区分前台用户、设置完成、用户解锁、服务进程和加密属性（`null` 表示不可读或未知）。P0 使用软件 Gatekeeper 和 KeyMint，解锁及加密测试通过不代表具备硬件级凭据保护，请仅使用测试账号和无敏感内容的空白数据分区。
 
 ## 2. 私有输入
 
@@ -66,10 +74,12 @@ python3 scripts/build.py prepare-venus --profile 00079
 python3 scripts/build.py prepare-sensors --download
 python3 scripts/build.py prepare-firmware
 python3 scripts/build.py prepare-efi --el2-inputs private/el2
+python3 scripts/build.py prepare-runtime
+python3 scripts/build.py prepare-runtime --publish
 python3 scripts/build.py doctor --inputs
 ```
 
-[prepare-runtime](DEPENDENCIES.zh-CN.md#prepare-runtime) 编译完成后，用相同的 `--work` 执行 `python3 scripts/build.py prepare-runtime --publish`，核验并生成整包输入。已有不同版本时请先备份移出目标目录。
+如果使用 P0 历史配套的 EL2 三件套，请在 `prepare-efi` 时显式指定 `--use-paired-tcb`。两次 [prepare-runtime](DEPENDENCIES.zh-CN.md#prepare-runtime) 使用同一工作目录。发布前先备份并移出不同版本的旧输入。
 
 历史验证基线使用 [00042](DEPENDENCIES.zh-CN.md#prepare-venus)。更换 Venus 版本时必须同步重建传感器 EFI 和内核模块。
 
@@ -151,7 +161,7 @@ python3 scripts/build.py --reuse-components FRESH_VENUS_OUTPUT/REUSE.json \
 | `kernel-build/`、`kernel-export/` | 内核构建树、Image、模块 stage、DTB 与命令记录 |
 | `camera-sensors/`、`camera-camss/` | 本轮匹配内核的组件输出 |
 | `paired/EFI/SQ2Nat/` | 首轮配对启动包 |
-| `paired/EFI/SQ2Nat/PRIVACY.json` | 身份清理与跳过首次设置的处理记录 |
+| `paired/EFI/SQ2Nat/PRIVACY.json` | 身份清理与首次设置保留记录 |
 | `disk/work/esp-tree/` | 存储适配、正常/救援入口和 SQ1/SQ2 路由后的 ESP 树 |
 | `disk/surface-pro-x-6.18-hybrid-generic.img(.gz)` | 完整稀疏整盘与压缩包 |
 | `disk/IMAGE-MANIFEST.json`、`disk/LAYOUT.json` | 镜像结果与分区布局 |
@@ -160,9 +170,9 @@ python3 scripts/build.py --reuse-components FRESH_VENUS_OUTPUT/REUSE.json \
 
 ## 6. 首次启动与隐私
 
-`surface-first-boot` 在 Android 启动完成且当前为用户 0 后设置 `device_provisioned=1` / `user_setup_complete=1`，停用已安装的初始设置向导并启动 HOME；成功写 `/data/system/surface-first-boot-v1`，失败则下次重试。
+首次开机保留 Android 原厂设置和登录流程。触摸校准默认手动启动。仅显式指定 `sq2.calibration_autolaunch=1` 时，系统才会在前台管理员完成设置后检查是否需要提示校准。 `PRIVACY.json` 记录 `first_setup_preserved=true` 和 `first_setup_skipped=false`。
 
-镜像清除继承的账户、Wi-Fi 与 SSH 凭据，锁定 root、默认关闭 SSH，使用全新 userdata/metadata，不关闭 captive portal 探测或预置网络。跳过 Android 初始设置不跳过独立触摸校准向导。详细策略见 [IMAGE](IMAGE.zh-CN.md)。
+镜像清除继承的账户、Wi-Fi 和 SSH 凭据，使用新的 `userdata` 和 `metadata`。正常启动默认关闭 SSH 并锁定 root 密码。救援模式另行启用固定密码的 SSH，仅在可信网络中使用。 详见 [IMAGE](IMAGE.zh-CN.md)。
 
 ### Hybrid 源码构建：QCOM 提交优化
 

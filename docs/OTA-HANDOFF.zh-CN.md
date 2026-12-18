@@ -11,7 +11,7 @@
 ### 1.1 设备端 OTA 运行时（initramfs）
 - `probe/ota/spx-ota-tool.c`：零依赖 C11 工具，静态编译为 ARM64 ELF，提供：
   - `sha256`（文件 / stdin）
-  - `detect`（识别 `full-img` / `gzip` / `manifest`）
+  - `detect` 识别输入格式。识别出裸镜像时立即拒绝升级。
   - `inspect-gpt`（解析完整磁盘镜像 GPT，`super` 与 `SQ2PROBE` 偏移与大小）
   - `extract-stream`（单遍流式解压/提取并计算 `super` 与 `esp.fat` 的 SHA-256）
   - `capabilities`、`slice-sha256`、`apply-delta`（`SPXDLT01` 4 KiB 块增量还原）、`assemble-super`（多切片回读校验刷写 `super`）
@@ -37,7 +37,9 @@
 - `scripts/track_mica_ota.py` & `scripts/prepare_mica_ota_base.py` & `configs/mica-ota-chain.json`：追踪官方 `mica` OTA 链（当前锁定 `16471258/273.R1 → 16693588/276.R5 → 16833189/286.R2`），离线还原并校验原版 6 分区、裁剪 Dell 专属 `/vendor/etc/recovery/ota_recovery.img`（119.42 MiB）使 `286.R2` 紧缩 `super` 为 `3,460 MiB <= 3,481 MiB`，并导出 `desktop-services.jar`、`services.jar` 与 `vendor_build.prop` 供 `scripts/build.py full-image --mica-ota-base <dir>` 使用。
 - `scripts/full_image.py` & `scripts/build-lts.py`：`build.py full-image` 默认生成 `ota/` 产物，传入 `--mica-ota-base <dir>` 时自动重打 `286.R2` JAR/属性补丁、为新镜像预留 `4,096 MiB` `super`（同时保持 `/etc/sq2-ssd-partitions` 下界为实际紧缩大小 `3,460 MiB`）并生成 `super-delta` 增量 OTA 包；也可单独执行 `python3 scripts/build.py ota --mode super-delta ...`。
 
-### 1.4 PC 端 Root ADB 一键升级脚本
+### 1.4 电脑端 ADB 升级脚本
+
+脚本要求设备端命令以 UID 0 运行。仅授权 USB 调试并不满足这一条件。默认镜像不提供应用提权工具，普通用户请使用设备上的“系统更新”。
 - Windows PowerShell：`tools/Upgrade-GooglebookViaAdb.ps1` + 启动器 `tools/Upgrade-GooglebookViaAdb.cmd`
 - Linux POSIX sh：`tools/upgrade-googlebook-via-adb.sh`
 - 能力：

@@ -20,15 +20,10 @@
   <p>
     <img src="https://img.shields.io/badge/Target-Surface_Pro_X_SQ1%2FSQ2-0078D4?style=flat-square" alt="Target: Surface Pro X SQ1/SQ2" />
     <img src="https://img.shields.io/badge/Arch-ARM64-blueviolet?style=flat-square" alt="Arch: ARM64" />
-    <img src="https://img.shields.io/badge/Baseline-Android_17_mica_16833189_(286.R2)-3DDC84?style=flat-square" alt="Baseline: Android 17 mica 16833189 (286.R2)" />
+    <img src="https://img.shields.io/badge/Baseline-Android_17_mica_16471258-3DDC84?style=flat-square" alt="P0 baseline Android 17 Mica 16471258" />
     <img src="https://img.shields.io/badge/Kernel-Linux_6.18.60-FCC624?style=flat-square" alt="Kernel: Linux 6.18.60" />
     <img src="https://img.shields.io/badge/Graphics-Hybrid_Mesa_%2B_QTI-orange?style=flat-square" alt="Graphics: Hybrid Mesa + QTI" />
     <img src="https://img.shields.io/badge/License-MIT_%2F_Multi--SPDX-blue?style=flat-square" alt="License: MIT / Multi-SPDX" />
-  </p>
-
-  <p>
-    <a href="https://drive.google.com/drive/folders/1uVAA6UnydSyUHQAO8Y5rTm8SxZ62Zykr"><img src="https://img.shields.io/badge/Google_Drive-Image_Downloads-4285F4?style=flat-square&logo=googledrive&logoColor=white" alt="Google Drive: Image Downloads" /></a>
-    <a href="https://pan.baidu.com/s/51GjLdmTGir0PelomZvboYw"><img src="https://img.shields.io/badge/Baidu_Netdisk-Image_Downloads-06A7FF?style=flat-square&logo=baidu&logoColor=white" alt="Baidu Netdisk: Image Downloads" /></a>
   </p>
 </div>
 
@@ -36,7 +31,7 @@
 
 ## Overview and Architecture
 
-**Googlebook OS on Surface Pro X** is an ARM64 port of Android 17 desktop Googlebook OS based on `mica 16833189` (`CL3B.260622.286.R2`) and Linux `6.18.60` for Microsoft Surface Pro X SQ1 and SQ2.
+**Googlebook OS on Surface Pro X** targets Microsoft Surface Pro X SQ1 and SQ2. The P0 image uses Android 17 Mica `16471258` and Linux `6.18.60`. It preserves stock multi-user support, first-time setup and sign-in, with ext4 FBE v2 enabled by default.
 
 The project maintains a single unified image shared across SQ1 and SQ2:
 
@@ -44,11 +39,9 @@ The project maintains a single unified image shared across SQ1 and SQ2:
 - **Hybrid Graphics & Display Stack**: Mesa Freedreno / Turnip handles EGL / GLES and default desktop rendering, while a dual-Vulkan router switches per-app between Turnip and QTI native Vulkan with `VM_BIND` support for regular apps. Display composition and memory allocation are handled by QTI Display / HWC / SDM and Gralloc.
 - **Multimedia, Biometrics & Hardware**: Integrates OMX and Venus hardware video decode/encode, audio routing, V4L2/CAMSS + software ISP cameras, SLPI sensors, IPTSd touch/stylus, dual Type-C DP multi-display, Wi-Fi SoftAP, QMI LOC GNSS, Hall lid sleep, OV7251 850nm IR Face Unlock, and [Advanced Settings](docs/ADVANCED-SETTINGS.md).
 
-### Prebuilt Image Downloads
+### Build and validation status
 
-- **Release Notes & Changelogs**: [docs/RELEASE-NOTES.md](docs/RELEASE-NOTES.md) · [GitHub Releases](https://github.com/lhf1a/googlebookos_surface_pro_x/releases)
-- **Google Drive**: [surface_pro_x_gbos_images](https://drive.google.com/drive/folders/1uVAA6UnydSyUHQAO8Y5rTm8SxZ62Zykr)
-- **Baidu Netdisk**: https://pan.baidu.com/s/51GjLdmTGir0PelomZvboYw
+This branch has produced a local disk image and full OTA package. Hardware testing is pending. The compatibility and benchmark results below describe earlier builds. See the [standard build guide](docs/STANDARD-BUILD.md) and [migration notes](docs/RELEASE-NOTES.md).
 
 ```mermaid
 flowchart LR
@@ -79,7 +72,6 @@ Legend: `✅ Available` · `🟡 Partially Available` · `❌ Unavailable`
 | :--- | :---: | :---: |
 | **UEFI / NVMe / USB Boot & Storage** | ✅ Available | ✅ Available |
 | **Audio: Speakers / Mic / USB-C** | ✅ Available | ✅ Available |
-| **Root / KernelSU** | ✅ Available | ✅ Available |
 | **Android Desktop & Graphics: GLES / Vulkan** | 🟡 Partially Available | 🟡 Partially Available |
 | **Video Decode & Encode: OMX / Venus** | ✅ Available | ✅ Available |
 | **Camera: Front / Rear** | ✅ Available | ✅ Available |
@@ -124,11 +116,11 @@ Legend: `✅ Available` · `🟡 Partially Available` · `❌ Unavailable`
 
 ## Real-Device Deployment Guide
 
-Download the prebuilt 8 GiB compressed disk image or build it from source. On first normal boot, `userdata` automatically expands to fill the target disk.
+Use the 8 GiB disk image built from this branch to create installation media. On first normal boot, `userdata` expands into the remaining space on the target disk.
 
 > [!CAUTION]
 > **Back up Windows & BitLocker recovery keys before starting.**
-> - To keep Windows, use the Windows same-disk dual-boot script below or flash to an external USB drive.
+> - To keep Windows on the internal NVMe drive, flash and boot from an external USB drive instead.
 > - Ensure only one flashed disk is connected when booting.
 
 ### 1. Prerequisites
@@ -153,43 +145,29 @@ Decompress the `.img` file first and write it to your external USB drive in **DD
 python3 tools/deploy-experimental-usb.py --manifest MANIFEST --layout LAYOUT --image IMAGE
 ```
 
-#### Option D: Windows Same-Disk Dual-Boot Script
-Run `tools/Install-GooglebookDualBoot.cmd` as Administrator, or execute in an elevated PowerShell prompt:
-
-```powershell
-# Check disk and dual-boot status
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Install-GooglebookDualBoot.ps1 -Action Status
-
-# Install same-disk dual-boot
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Install-GooglebookDualBoot.ps1 -Action Install -ImagePath D:\surface-pro-x-6.18-hybrid-generic.img.gz -TargetDiskNumber 0 -ShrinkOSVolumeGB 32
-
-# Switch default OS
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Install-GooglebookDualBoot.ps1 -Action SwitchDefault -DefaultOS Windows
-```
-
-#### Option E: LiveCD USB Boot -> Install to Internal NVMe SSD
+#### Option D: LiveCD USB Boot -> Install to Internal NVMe SSD
 Boot from USB, complete Touch Calibration, connect AC power, and open **Advanced Settings -> Install to Internal Disk** ([ADVANCED-SETTINGS](docs/ADVANCED-SETTINGS.md)). Confirm the target NVMe disk—this erases all internal partitions including Windows and does not migrate USB `userdata`—wait for the 5-partition GPT copy, SHA-256 verification, and UEFI setup, then tap **Shut down now**, **unplug the USB drive**, and power on.
 
 ### 3. Booting & First-Boot Setup
 
 1. Hold **Volume Down** and press **Power** to boot from USB, or adjust the boot order in Surface UEFI.
 2. The GRUB menu boots the Android 17 desktop by default, with options for rescue mode or power off.
-3. First boot skips Android OOBE and launches the Touch Calibration Wizard; reaching the desktop may take up to 15 minutes, so keep the device powered.
+3. Complete the stock setup wizard and sign in. Touch calibration is manual by default. An administrator can open **Advanced Settings → Touch → Recalibrate**.
 
 ### 4. Upgrading Existing Installations (OTA & ADB)
 
-- **On-device OTA**: Open **Settings -> System update** (or **Advanced Settings -> System update**), pick a `.tar.gz` OTA archive or full `.img` / `.img.gz`, and choose **Keep user data** (preserves `/data`, calibration, settings, and `grub.cfg`) or **Clean install**.
-- **PC ADB One-Click Upgrade**: Run `tools/Upgrade-GooglebookViaAdb.cmd` / `tools/Upgrade-GooglebookViaAdb.ps1` (Windows) or `tools/upgrade-googlebook-via-adb.sh` (Linux/macOS). See [OTA-HANDOFF](docs/OTA-HANDOFF.md).
+- **On-device OTA**. Open **System update** in Settings or Advanced Settings. Keeping data requires a schema 2 OTA archive and verified stock HSUM with ext4 FBE v2. Legacy single-user systems and unknown policies are ineligible. System update and ADB accept OTA archives only. Use disk images for installation or rescue media. Rejection never triggers a wipe.
+- **ADB upgrades** require a debug environment that can run device commands as UID 0. See [OTA-HANDOFF](docs/OTA-HANDOFF.md).
 
 ---
 
 ## Debugging and Development
 
-**Advanced Settings** (`SurfaceAdvancedControl.apk`) provides built-in hardware controls and debugging with no manual KernelSU root grant required (see [ADVANCED-SETTINGS](docs/ADVANCED-SETTINGS.md)):
+[Advanced Settings](docs/ADVANCED-SETTINGS.md) provides hardware controls and debugging. Device-wide changes require the current user to be an administrator.
 
 - **Live IPs & Network ADB (`TCP 5555`)**: Shows LAN / VM IPs and toggles persistent TCP `5555` (`adb connect <LAN_IP>:5555`, RSA-authenticated via `ro.adb.secure=1`), while keeping `tcp:localhost:5555` active for lower-port `adb-usb-bridge`.
 - **Initramfs `root` SSH (`TCP 22`)**: Toggles early-boot Dropbear SSH (`root` password locked by default) with in-app password/key management plus `/root/.ssh` symlink persistence so `ssh-copy-id root@<LAN_IP>` survives reboots.
-- **Lower-Port USB ADB & GRUB Rescue Mode**: Lower Type-C port supports wired `adb devices` ([TYPEC](docs/TYPEC.md)). For pre-Android recovery, select **Rescue Mode** (`spx-rescue` / `sq2.rescue=1`) in GRUB for port `22` SSH, USB Ethernet drivers, and `wifi-tui` ([BUILD](docs/BUILD.md#7-boundaries)).
+- **Lower-Port USB ADB & GRUB Rescue Mode**: Lower Type-C port supports wired `adb devices` ([TYPEC](docs/TYPEC.md)). For pre-Android recovery, select **Rescue Mode** (`spx-rescue` / `sq2.rescue=1`) in GRUB for port `22` SSH, USB Ethernet drivers, and `wifi-tui` ([BUILD](docs/BUILD.md#7-boundaries)). **Rescue mode uses a fixed root SSH password. Use it only on a trusted network.**
 
 ---
 
@@ -198,20 +176,7 @@ Boot from USB, complete Touch Calibration, connect AC power, and open **Advanced
 > [!IMPORTANT]
 > Proprietary OEM firmware, recovery artifacts, and closed-source vendor libraries are not distributed in Git and must be staged in a local private input directory.
 
-### Step 1: Collect Dependencies on Windows Surface Pro X
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Prepare-HybridDependencies.ps1 -Output D:\spx-deps -Plan
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Prepare-HybridDependencies.ps1 -Output D:\spx-deps -IncludeThirdParty
-```
-
-### Step 2: Import & Build on Linux x86_64
-
-```sh
-python3 scripts/import-hybrid-dependencies.py --archive downloads/spx-deps.tar --sha256 SHA256 --output private/dependency-import
-python3 scripts/build-spx-camera-bundle.py --inputs private/camera-build.json --output out/camera-from-source
-python3 scripts/build.py --private-root PREPARED_INPUTS --output FRESH_LINUX_OUTPUT --jobs 8
-```
+Prepare recovery files, hardware inputs and local signing keys using the [dependency guide](docs/DEPENDENCIES.md). Follow the [standard build guide](docs/STANDARD-BUILD.md) to generate the image and OTA. Run `python3 scripts/build.py doctor --inputs` to check the prepared inputs.
 
 ### Repository Layout
 
@@ -225,7 +190,7 @@ python3 scripts/build.py --private-root PREPARED_INPUTS --output FRESH_LINUX_OUT
 ├── scripts/               # Build pipeline & developer scripts
 ├── source-dependencies/
 ├── tests/
-├── tools/                 # User flashing, dual-boot & ADB upgrade tools
+├── tools/                 # User flashing & ADB upgrade tools
 └── upstream/
 ```
 
@@ -234,12 +199,13 @@ python3 scripts/build.py --private-root PREPARED_INPUTS --output FRESH_LINUX_OUT
 ## Documentation Index
 
 ### Build, Dependencies & Deployment
-- [RELEASE-NOTES](docs/RELEASE-NOTES.md) — Version history and changelogs (`v0.7.0`–`v1.0.1`)
+- [Release notes and migration requirements](docs/RELEASE-NOTES.md)
 - [BUILD](docs/BUILD.md)
 - [STANDARD-BUILD](docs/STANDARD-BUILD.md)
 - [DEPENDENCIES](docs/DEPENDENCIES.md)
 - [IMAGE](docs/IMAGE.md)
 - [DEVELOPMENT](docs/DEVELOPMENT.md)
+- [Project status (中文)](docs/PROJECT_STATUS.md) · [Roadmap (中文)](docs/ROADMAP.md)
 - [PROVENANCE](docs/PROVENANCE.md)
 - [ADVANCED-SETTINGS](docs/ADVANCED-SETTINGS.md) — Full reference for all **Advanced Settings** modules (Vulkan, Performance Mode, Touch, Debugging, Lid & IR Face Unlock, System update, LiveCD Install)
 - [OTA-HANDOFF](docs/OTA-HANDOFF.md) — On-device OTA & PC ADB upgrade guide
@@ -263,7 +229,6 @@ python3 scripts/build.py --private-root PREPARED_INPUTS --output FRESH_LINUX_OUT
 - [BLUETOOTH-INPUT](docs/BLUETOOTH-INPUT.md)
 - [SUSPEND](docs/SUSPEND.md)
 - [UNRESTRICTED-POWER](docs/UNRESTRICTED-POWER.md)
-- [ROOT-MANAGEMENT](docs/ROOT-MANAGEMENT.md)
 - [DEFAULT-DISPLAY-DENSITY](docs/DEFAULT-DISPLAY-DENSITY.md)
 - [PAGE-MODE-NOTIFICATION](docs/PAGE-MODE-NOTIFICATION.md)
 - [External Kernel Modules](source-dependencies/kernel-6.18/README.md)
@@ -272,5 +237,5 @@ python3 scripts/build.py --private-root PREPARED_INPUTS --output FRESH_LINUX_OUT
 
 ## Acknowledgements and Disclaimer
 
-- Sincere thanks to the upstream open-source projects and community contributors behind **linux-surface**, **Mesa Freedreno / Turnip**, **AOSP / Googlebook**, **Cuttlefish**, **QTI CAF**, and **KernelSU Next**, on whose work this port is built. Licenses remain with their respective authors.
+- Sincere thanks to the upstream open-source projects and community contributors behind **linux-surface**, **Mesa Freedreno / Turnip**, **AOSP / Googlebook**, **Cuttlefish**, and **QTI CAF**, on whose work this port is built. Licenses remain with their respective authors.
 - **License**: Multi-licensed per directory and file SPDX headers; upstream and annotated files retain their original licenses, and unannotated original scripts and tooling default to the MIT License. See [LICENSE](LICENSE).

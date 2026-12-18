@@ -9,7 +9,7 @@ The Surface Pro X port includes **Advanced Settings (`SurfaceAdvancedControl.apk
 ## 1. Architecture and Security Design
 
 - **UI & Localization**: Built with Material 3 / Material You styling, supporting light/dark themes, dynamic color, and automatic Chinese/English switching (defaulting to English on non-Chinese locales).
-- **Root Bridge**: The app runs with normal system app privileges and requires no manual KernelSU grant. Privileged operations are forwarded to initramfs root daemon scripts:
+- **Privileges**. The app runs with system app permissions. After an administrator check, privileged services in the initramfs apply device-wide changes.
   - `/bin/spx-advanced-control-boot`: Handles Vulkan policies, CPU governors, touchscreen disable/ghost-touch/calibration, Hall sensor and OV7251 IR face unlock toggles, network ADB, and Dropbear SSH.
   - `/bin/spx-ota-boot`, `spx-ota-stage`, `/bin/spx-internal-install`, `/bin/spx-ota-tool`: Handle OTA verification/staged updates and full-disk installation from USB LiveCD to the internal drive.
 - **Structured Request Boundary**: The app and bridge scripts communicate via nonce-tagged request files (`/run/spx-advanced-control-request`, `spx-ota-boot-request`), strictly validating package names, governor names, public key formats, block device paths, and file size limits without concatenating or `eval`-ing untrusted command strings.

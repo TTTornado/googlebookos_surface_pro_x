@@ -1,6 +1,6 @@
 # SQ1/SQ2 Unified Touch Default Baseline
 
-**Standard full-image entrypoint: `python3 scripts/build.py`**. Defaults to `--touch-repair on`, sharing the algorithm across SQ1/SQ2 Default/Fallback; per-device noise models are not distributed with the image. Use `--touch-repair off` or `--touch-bundle DIR` to override; the default component directory is `private/build-inputs/touch`.
+SQ1 and SQ2 share the calibration algorithm. Each screen’s noise model stays on the device. First boot preserves Android setup and sign-in. Touch calibration is manual by default. With `sq2.calibration_autolaunch=1`, the system checks whether to prompt for calibration after the foreground administrator completes setup.
 
 ## Preparing Default Touch Components from Source
 
@@ -12,7 +12,7 @@ python3 scripts/build-unified-touch.py \
   --dependencies IPTSD_SUBPROJECTS \
   --cross-file ARM64_MESON_CROSS_FILE \
   --output private/build-inputs/touch
-python3 scripts/build.py --template TEMPLATE_IMG --gnu-efi GNU_EFI --output NEW_OUTPUT
+python3 scripts/build.py full-image --output NEW_OUTPUT
 ```
 
 Use a fresh output directory for components to avoid mixing versions. Compilation produces the APK, IPTSd, calibration helper, and profile tools, recording all source and payload hashes in the output manifest. Specify the SDK and signing key via `SQ2_ANDROID_SDK` and `SQ2_CALIBRATION_KEYSTORE`.

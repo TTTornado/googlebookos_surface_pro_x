@@ -12,7 +12,7 @@
 
 Surface 音频、SLPI 等 OEM 固件作为共用硬件输入与上述 Android 运行库分开。镜像产物详情见 [IMAGE](IMAGE.zh-CN.md)。
 
-公开的内核重建输入见 `configs/hybrid-kernel-source.json`。外部归档包含源码及三个与相邻 DTS 对应的 DT overlay，不含 OEM 固件、ELF、驱动二进制或凭据，内容范围见 [归档说明](../source-dependencies/kernel-6.18/README.md)；原版权与许可保留，KernelSU LICENSE 位于内核补丁中。
+公开的内核重建输入见 `configs/hybrid-kernel-source.json`。外部归档包含源码及三个与相邻 DTS 对应的 DT overlay，不含 OEM 固件、ELF、驱动二进制或凭据，内容范围见 [归档说明](../source-dependencies/kernel-6.18/README.md)；原版权与许可保留。
 
 ---
 

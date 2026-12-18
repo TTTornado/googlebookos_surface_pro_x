@@ -187,7 +187,7 @@ git clone private/dependency-import/repositories/hexagonrpc.bundle upstream/hexa
 git -C upstream/hexagonrpc checkout --detach da7a3742ab8d5273a281b70ee11f16fb2cb6a690
 ```
 
-`device_faker` 的 config 单独提供为 `device_faker_config.bundle`；其他仓库子模块须按其 gitlink 另行准备。NDK/SDK ZIP 与 Mesa tar 按 [CAMERA-BUILD](CAMERA-BUILD.zh-CN.md)、[SENSORS](SENSORS.zh-CN.md) 路径解包构建。
+NDK/SDK ZIP 与 Mesa tar 的使用方法见 [CAMERA-BUILD](CAMERA-BUILD.zh-CN.md) 和 [SENSORS](SENSORS.zh-CN.md)。
 
 ### 单独导入 Surface 恢复文件的导出目录
 

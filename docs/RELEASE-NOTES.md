@@ -1,6 +1,19 @@
 # Release Notes
 
-Prebuilt disk images (`*.img.gz`), super-delta OTA packages (`*-ota-super-delta-*.tar.gz`), ESP OTA packages (`*-ota-esp-*.tar.gz`), and `SHA256SUMS` are published under [GitHub Releases](https://github.com/lhf1a/googlebookos_surface_pro_x/releases), [Google Drive](https://drive.google.com/drive/folders/1uVAA6UnydSyUHQAO8Y5rTm8SxZ62Zykr), and [Baidu Netdisk](https://pan.baidu.com/s/51GjLdmTGir0PelomZvboYw).
+See [project status](PROJECT_STATUS.md) for the current development build. Published versions below describe historical releases. Their images and feature lists may differ from this branch.
+
+---
+
+## Unreleased (`feat/stock-user-profile`)
+
+This branch removes KernelSU and preserves stock setup and sign-in. Advanced Settings delegates privileged actions to system services.
+
+> [!WARNING]
+> **Upgrade & Migration Notice for Legacy Single-User Installations**:
+> - The baseline has switched to **stock HSUM multi-user + ext4 FBE v2 (`stock-hsum-ext4-fbe-v2`)**. On-device and ADB OTA now accept **schema 2 OTA manifest packages only** (full, block `super-delta`, or ESP delta), and **raw disk-image (`.img`/`.img.gz`) OTA upgrades have been removed** (rejected even with wipe requested).
+> - **Same-disk Windows dual-boot support (`tools/Install-GooglebookDualBoot.*` and OTA `bootmgfw.efi` dual-boot handling) has been removed** in favor of single-OS full-disk deployment (external USB flash or **Install to Internal Disk** overwriting internal NVMe).
+> - **Legacy single-user / unencrypted installations (`v1.0.3-pre2` and earlier) do NOT support in-place OTA upgrades keeping `/data` to this baseline.** The new OTA pipeline fails closed when user policy or encryption policy does not match (leaving system partitions and existing data untouched). Do not use older updater clients or legacy ADB upgrade scripts to force-flash this baseline over legacy single-user installs.
+> - **Current Migration Guidance**: Back up your personal files before upgrading (if you configured touch calibration, export your calibration bundle from **Advanced Settings** first), then perform a clean single-OS install using a full disk image (`*.img.gz`) via external USB flash or **Install to Internal Disk** from a USB LiveCD. Any dedicated automated data-migration mechanism is deferred to a later decision.
 
 ---
 

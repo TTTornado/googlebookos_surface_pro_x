@@ -202,7 +202,7 @@ else
         if [ "$UID_SU" = "0" ]; then
             ROOT_MODE="su"
         else
-            die "Root ADB access required. Grant root permission to Shell in KernelSU Next Manager (or run adb root) and retry."
+            die "Root ADB access required (UID 0). Use System update on the device if this shell lacks permission."
         fi
     fi
 fi

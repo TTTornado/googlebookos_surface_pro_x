@@ -1,6 +1,19 @@
 # 更新日志
 
-预编译磁盘镜像（`*.img.gz`）、跨底包增量 OTA 包（`*-ota-super-delta-*.tar.gz`）、ESP OTA 升级包（`*-ota-esp-*.tar.gz`）与 `SHA256SUMS` 发布于 [GitHub Releases](https://github.com/lhf1a/googlebookos_surface_pro_x/releases)、[Google Drive](https://drive.google.com/drive/folders/1uVAA6UnydSyUHQAO8Y5rTm8SxZ62Zykr) 与 [百度网盘](https://pan.baidu.com/s/51GjLdmTGir0PelomZvboYw)。
+当前开发分支的构建与验证状态见[项目状态](PROJECT_STATUS.md)。下方已发布版本属于历史记录，旧版功能和镜像不代表当前分支。
+
+---
+
+## 未发布（`feat/stock-user-profile`）
+
+本分支移除了 KernelSU，默认保留原厂首次设置和登录。高级设置通过系统服务执行受权限保护的操作。
+
+> [!WARNING]
+> **旧版单用户系统升级与迁移提示**：
+> - 新基线已切换为 **原厂 HSUM 多用户 + ext4 FBE v2（`stock-hsum-ext4-fbe-v2`）**，OTA 仅接受 **schema 2 清单包**（全量、块级 `super-delta`、ESP 增量），并已**取消裸镜像（`.img`/`.img.gz`）OTA 升级能力**（即使指定清盘也拒绝）。
+> - **已移除同盘 Windows 双启动支持（`tools/Install-GooglebookDualBoot.*` 与 OTA `bootmgfw.efi` 双启动兼容）**，统一改为单系统整盘部署（外置 USB 磁盘或从 USB LiveCD「写入内置硬盘」整盘安装）。
+> - **`v1.0.3-pre2` 及更早的旧版单用户 / 非加密系统不支持保留 `/data` 原地 OTA 升级到本基线**：新 OTA 会在策略或加密校验不匹配时失败关闭（不改写系统分区、不破坏原有数据）；请勿使用旧版系统更新或旧版 ADB 升级脚本直接向旧版单用户安装强刷本基线产物。
+> - **当前迁移指引**：升级前请先备份个人文件（如已配置触控校准，可在「高级设置」中导出校准包，随后在「关于」或其它数据外置备份），再使用新版完整磁盘镜像（`*.img.gz`）执行单系统全新安装（刷入外置 USB 盘或从 USB LiveCD 通过「写入内置硬盘」覆盖内置 NVMe）。后续是否提供专门的自动化旧数据迁移方案，将在完成本基线真机验收后另行决定。
 
 ---
 

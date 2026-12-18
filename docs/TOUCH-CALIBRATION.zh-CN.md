@@ -1,6 +1,6 @@
 # SQ1/SQ2 统一触摸默认基线
 
-**标准整镜像入口：`python3 scripts/build.py`**。默认 `--touch-repair on`，SQ1/SQ2 Default/Fallback 共用算法，每设备噪声模型不随镜像分发。可通过 `--touch-repair off` 或 `--touch-bundle DIR` 调整，默认组件目录为 `private/build-inputs/touch`。
+SQ1 和 SQ2 共用校准算法。每块屏幕的噪声模型仅保存在设备上。 首次开机保留 Android 原厂设置和登录流程。触摸校准默认手动启动。仅显式指定 `sq2.calibration_autolaunch=1` 时，系统才会在前台管理员完成设置后检查是否需要提示校准。
 
 ## 从源码准备默认触摸组件
 
@@ -12,7 +12,7 @@ python3 scripts/build-unified-touch.py \
   --dependencies IPTSD_SUBPROJECTS \
   --cross-file ARM64_MESON_CROSS_FILE \
   --output private/build-inputs/touch
-python3 scripts/build.py --template TEMPLATE_IMG --gnu-efi GNU_EFI --output NEW_OUTPUT
+python3 scripts/build.py full-image --output NEW_OUTPUT
 ```
 
 组件输出目录须使用新目录以避免混用版本。编译生成 APK、IPTSd、校准助手和 profile 工具，并在输出清单记录源码与载荷哈希。可通过 `SQ2_ANDROID_SDK` 和 `SQ2_CALIBRATION_KEYSTORE` 指定 SDK 与签名密钥。

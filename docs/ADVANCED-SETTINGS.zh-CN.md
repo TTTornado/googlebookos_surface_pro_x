@@ -9,7 +9,7 @@ Surface Pro X 移植版内置 **高级设置（`SurfaceAdvancedControl.apk`，`o
 ## 1. 整体架构与安全设计
 
 - **界面与本地化**：采用 Material 3 / Material You 风格，支持浅色/深色主题、动态取色及中英双语自动切换（非中文系统默认英文）。
-- **Root 桥接**：应用运行于普通系统应用权限，无需手动向 KernelSU 授权。特权操作由 initramfs root 上下文守护脚本执行：
+- **权限边界**。应用以普通系统应用权限运行，设备级操作经管理员校验后交由 initramfs 中的特权服务执行。
   - `/bin/spx-advanced-control-boot`：负责 Vulkan 策略、CPU 调速器、触控停用/防误触/校准、霍尔传感器与 OV7251 红外人脸解锁开关、网络 ADB 与 Dropbear SSH。
   - `/bin/spx-ota-boot`、`spx-ota-stage`、`/bin/spx-internal-install`、`/bin/spx-ota-tool`：负责 OTA 校验/暂存升级及 USB LiveCD 到内置硬盘的全盘写入。
 - **结构化请求边界**：应用与桥接脚本间通过带随机 nonce 的请求文件交互（`/run/spx-advanced-control-request`、`spx-ota-boot-request`），严格校验包名、调速器名、公钥格式、块设备路径与文件大小上限，不拼接或 `eval` 不可信命令字符串。

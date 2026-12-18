@@ -11,7 +11,7 @@
 ### 1.1 On-Device OTA Runtime (initramfs)
 - `probe/ota/spx-ota-tool.c`: Zero-dependency C11 tool statically compiled as an ARM64 ELF, providing:
   - `sha256` (file / stdin)
-  - `detect` (identifies `full-img` / `gzip` / `manifest`)
+  - `detect` identifies the input format so that the updater can reject raw disk images.
   - `inspect-gpt` (parses full disk image GPT for `super` and `SQ2PROBE` offsets and sizes)
   - `extract-stream` (single-pass streaming decompression/extraction with `super` and `esp.fat` SHA-256 calculation)
   - `capabilities`, `slice-sha256`, `apply-delta` (`SPXDLT01` 4 KiB block-delta reconstruction), and `assemble-super` (multi-slice readback-verified `super` flashing)
@@ -37,7 +37,9 @@
 - `scripts/track_mica_ota.py`, `scripts/prepare_mica_ota_base.py`, and `configs/mica-ota-chain.json`: Track the official `mica` OTA chain (pinned `16471258/273.R1 -> 16693588/276.R5 -> 16833189/286.R2`), reconstruct and SHA-256-verify all 6 stock partitions, trim the Dell-only `/vendor/etc/recovery/ota_recovery.img` (119.42 MiB) so `286.R2` compacts to `3,460 MiB <= 3,481 MiB`, and export `desktop-services.jar`, `services.jar`, and `vendor_build.prop` for `scripts/build.py full-image --mica-ota-base <dir>`.
 - `scripts/full_image.py` & `scripts/build-lts.py`: `build.py full-image` generates `ota/` artifacts by default; passing `--mica-ota-base <dir>` automatically re-patches `286.R2` JARs/props, reserves `4,096 MiB` GPT `super` headroom on fresh images (while keeping `/etc/sq2-ssd-partitions` at the actual compacted `3,460 MiB` floor), and emits a `super-delta` OTA archive; standalone packaging runs via `python3 scripts/build.py ota --mode super-delta ...`.
 
-### 1.4 PC Root ADB One-Click Upgrade Scripts
+### 1.4 ADB upgrade scripts
+
+The scripts require commands on the device to run as UID 0. USB debugging authorization alone is insufficient. The default image does not provide an app root manager. Use **System update** on the device for normal upgrades.
 - Windows PowerShell: `tools/Upgrade-GooglebookViaAdb.ps1` + launcher `tools/Upgrade-GooglebookViaAdb.cmd`
 - Linux POSIX sh: `tools/upgrade-googlebook-via-adb.sh`
 - Capabilities:

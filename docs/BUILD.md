@@ -35,12 +35,20 @@ python3 scripts/build.py --private-root PREPARED_INPUTS --output FRESH_LINUX_OUT
 
 Foreground users can view status and choose Vulkan drivers for their own apps. Device-wide settings, touch calibration changes, OTA operations and internal disk installation require Android's `FLAG_ADMIN`. Neither user ID 0 nor 10 grants privileges by itself. Switching to the background system user is unnecessary. Helpers recheck the foreground user when handling writes and deny requests if the identity changes or required permissions cannot be verified. Automatic calibration prompts also require a foreground administrator who has completed setup.
 
-`full-image` always compiles from pure KSU-free kernel source (`--reuse-components` may be used for fast reuse; `patches/kernel-6.18-surface-baseline.patch` and `configs/kernel-6.18-hybrid.config` exclude all KernelSU code and config options) and builds clean stock Googlebook OS: HSUM multi-user policy, stock SetupWizard/Login, ext4 FBE v2 (`fileencryption=aes-256-xts:aes-256-cts:v2`) on `/data`, stock lockscreen behavior, and manual touch calibration (automatic calibration launch only triggers when `sq2.calibration_autolaunch=1` is present on the kernel cmdline). KernelSU (`--with-ksu`, `--kernel-mode prebuilt`, and KSU module bundling options) is removed from builds (users needing KernelSU should patch/install it post-build), and `FULL-IMAGE.json` records `kernel_purity` (`python3 tools/kernel_purity_audit.py --image <Image> --initramfs <initramfs.cpio.gz> --strict-clean --json`):
+`full-image` builds the kernel from source without KernelSU. It preserves HSUM, first-time setup, sign-in and the lock screen. It enables ext4 FBE v2 by default.
+
+Review `kernel_purity` in `FULL-IMAGE.json` or check the kernel and initramfs directly.
+
+```sh
+python3 tools/kernel_purity_audit.py --image IMAGE_PATH --initramfs INITRAMFS_PATH --strict-clean --json
+```
+
+Optional build flags
 
 - `--with-custom-wallpaper`: bind-mount `DefaultWallpaperOverlayMica.apk`.
 - `--disable-fbe`: omit `fileencryption=aes-256-xts:aes-256-cts:v2` from `/data` in `fstab`.
 
-To convert an existing `pre2` `EFI/SQ2Nat/initramfs.cpio.gz` into the clean stock baseline (verifying `ota-files.tsv` SHA-256 first, using Python 3.11+ and `sh`, and keeping normal/rescue archives and `userdata` isolated):
+The optional `stock-user` command below converts a legacy initramfs only. It leaves the old kernel untouched. Skip this step for standard builds. For archive testing, use Python 3.11+ and `sh` and verify the SHA-256 against `ota-files.tsv` first.
 
 ```sh
 python3 scripts/build.py stock-user --base initramfs.cpio.gz \
@@ -48,10 +56,10 @@ python3 scripts/build.py stock-user --base initramfs.cpio.gz \
   --output out/stock-user-clean/initramfs.cpio.gz
 ```
 
-`stock-user` strips legacy single-user, HOME-rewrite, first-boot setup-skip, and lockscreen-fabrication hooks, strips KernelSU userspace and custom wallpaper, enables ext4 FBE v2 on `/data`, and syncs the multi-user + `FLAG_ADMIN`-guarded `touch-calibration-boot`, `spx-advanced-control-boot`, and `spx-ota-boot` helpers by default (optional flags: `--with-wallpaper`, `--disable-fbe`, `--no-sync-helpers`).
+Use `stock-user` to inspect and convert old archives. By default it removes legacy user, launcher, setup, lock-screen and privilege overrides, enables FBE v2 and syncs the multi-user helpers. It does not migrate existing user data.
 
 - Validation status: QEMU cold-reboot end-to-end validation with stock `SyntheticPasswordManager`, `gatekeeper_nonsecure`, `keystore2`/`sq2_keymint`, and `vold` ext4 FBE v2 passed (`out/research/android-fbe/FRAMEWORK.md`); full GUI, SetupWizard, login, and user switching on real SQ1/SQ2 hardware still await device testing.
-- With ADB authorized, run `python3 tools/stock_user_status.py -s <serial>` before setup, after switching users, and after unlocking following a reboot to inspect foreground user, setup, unlock state, service processes, and encryption properties (a `null` field means unavailable or unknown). The `pre2` donor still uses software Gatekeeper and KeyMint, so do not confuse passing FBE tests with hardware-backed credential security; test only with throwaway accounts and isolated storage.
+- With ADB authorized, run `python3 tools/stock_user_status.py -s <serial>` before setup, after switching users, and after unlocking following a reboot to inspect foreground user, setup, unlock state, service processes, and encryption properties (a `null` field means unavailable or unknown). P0 uses software Gatekeeper and KeyMint, so do not confuse passing FBE tests with hardware-backed credential security; test only with throwaway accounts and isolated storage.
 
 ## 2. Private Inputs
 
@@ -83,10 +91,12 @@ python3 scripts/build.py prepare-venus --profile 00079
 python3 scripts/build.py prepare-sensors --download
 python3 scripts/build.py prepare-firmware
 python3 scripts/build.py prepare-efi --el2-inputs private/el2
+python3 scripts/build.py prepare-runtime
+python3 scripts/build.py prepare-runtime --publish
 python3 scripts/build.py doctor --inputs
 ```
 
-[prepare-runtime](DEPENDENCIES.md#prepare-runtime) builds the components. Run `python3 scripts/build.py prepare-runtime --publish` with the same `--work` to verify and stage full-image inputs. Move any different existing version to a backup location first.
+If using the historical P0 EL2 set, explicitly pass `--use-paired-tcb` to `prepare-efi`. Keep the same working directory for both [prepare-runtime](DEPENDENCIES.md#prepare-runtime) commands. Back up conflicting inputs and move them aside before publishing.
 
 The historical baseline uses [00042](DEPENDENCIES.md#prepare-venus). Rebuild both the sensor EFI and kernel modules when switching Venus versions.
 
@@ -151,7 +161,7 @@ python3 scripts/build.py --reuse-components FRESH_VENUS_OUTPUT/REUSE.json \
 | `kernel-build/`, `kernel-export/` | Kernel build tree, Image, module stage, DTB, and command records |
 | `camera-sensors/`, `camera-camss/` | Component outputs matching this kernel build |
 | `paired/EFI/SQ2Nat/` | First-pass paired boot bundle |
-| `paired/EFI/SQ2Nat/PRIVACY.json` | Identity cleanup and first-time setup skip record |
+| `paired/EFI/SQ2Nat/PRIVACY.json` | Credential removal and first-time setup policy |
 | `disk/work/esp-tree/` | ESP tree after storage adaptation, normal/rescue entries, and SQ1/SQ2 routing |
 | `disk/surface-pro-x-6.18-hybrid-generic.img(.gz)` | Full sparse disk image and compressed archive |
 | `disk/IMAGE-MANIFEST.json`, `disk/LAYOUT.json` | Image result and partition layout |
@@ -160,9 +170,9 @@ python3 scripts/build.py --reuse-components FRESH_VENUS_OUTPUT/REUSE.json \
 
 ## 6. First Boot and Privacy
 
-After Android finishes booting and the current user is user 0, `surface-first-boot` sets `device_provisioned=1` / `user_setup_complete=1`, disables installed setup wizards, and launches HOME; on success it writes `/data/system/surface-first-boot-v1`, otherwise it retries next boot.
+First boot preserves Android setup and sign-in. Touch calibration is manual by default. With `sq2.calibration_autolaunch=1`, the system checks whether to prompt for calibration after the foreground administrator completes setup. `PRIVACY.json` records `first_setup_preserved=true` and `first_setup_skipped=false`.
 
-The image strips inherited accounts, Wi-Fi, and SSH credentials, locks root, disables SSH by default, and uses fresh userdata/metadata without disabling captive portal detection or pre-provisioning networks. Skipping Android first-time setup does not skip the standalone touch calibration wizard. See [IMAGE](IMAGE.md) for details.
+The image removes inherited accounts, Wi-Fi and SSH credentials and creates fresh `userdata` and `metadata`. Normal boot starts with SSH disabled and the root password locked. Rescue mode enables SSH with a fixed password. Use it only on a trusted network. See [IMAGE](IMAGE.md).
 
 ### Hybrid Source Build: QCOM Submission Optimization
 

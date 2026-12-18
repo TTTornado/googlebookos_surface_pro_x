@@ -21,7 +21,7 @@ Android JARs are not committed to Git and must be supplied from the same Android
 python3 scripts/full_image_suspend.py \
   --desktop-services /ABS/ANDROID/system/framework/desktop-services.jar \
   --output /ABS/PRIVATE/build-inputs/suspend
-python3 scripts/build.py full --private-root /ABS/PRIVATE/build-inputs --output /ABS/OUTPUT
+python3 scripts/build.py full-image --private-root /ABS/PRIVATE/build-inputs --output /ABS/OUTPUT
 ```
 
 The first-boot helper performs a one-time migration (`screen_off_timeout=2147483647 → 60000`, `stay_on_while_plugged_in=15 → 0`) and writes a completion marker so existing user settings are not reset again.

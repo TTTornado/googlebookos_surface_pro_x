@@ -21,7 +21,7 @@ Android JAR 不进 Git，需由同一 Android system 镜像提供：
 python3 scripts/full_image_suspend.py \
   --desktop-services /ABS/ANDROID/system/framework/desktop-services.jar \
   --output /ABS/PRIVATE/build-inputs/suspend
-python3 scripts/build.py full --private-root /ABS/PRIVATE/build-inputs --output /ABS/OUTPUT
+python3 scripts/build.py full-image --private-root /ABS/PRIVATE/build-inputs --output /ABS/OUTPUT
 ```
 
 首次启动 helper 执行一次性迁移：`screen_off_timeout=2147483647 → 60000`、`stay_on_while_plugged_in=15 → 0`，写入完成标记后不重复重置已有用户设置。

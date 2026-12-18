@@ -4,15 +4,11 @@ The default build is Hybrid, with SQ1/SQ2 sharing Linux `6.18.60-sq2-android1`. 
 
 ## First-Boot Policy
 
-After Android finishes booting and the current user is user 0, `surface-first-boot`:
+First boot preserves Android setup and sign-in. Touch calibration is manual by default. With `sq2.calibration_autolaunch=1`, the system checks whether to prompt for calibration after the foreground administrator completes setup.
 
-- Sets `device_provisioned=1` / `user_setup_complete=1`;
-- Disables installed setup wizards and launches HOME;
-- Writes `/data/system/surface-first-boot-v1` on success so subsequent boots skip it, retrying on next boot if a command fails.
+The image removes inherited accounts, Wi-Fi and SSH credentials and creates fresh `userdata` and `metadata`. Normal boot starts with SSH disabled and the root password locked. Rescue mode enables SSH with a fixed password. Use it only on a trusted network.
 
-The existing HOME fix is preserved without overriding the user's chosen launcher. `PRIVACY.json` records `first_setup_preserved=false` and `first_setup_skipped=true`.
-
-The image strips inherited accounts, Wi-Fi, and SSH credentials, locks root, disables SSH by default, and uses fresh `userdata`/`metadata` without disabling captive portal probing or pre-provisioning networks. Skipping Android first-time setup does not skip the standalone touch calibration wizard.
+`PRIVACY.json` records `first_setup_preserved=true` and `first_setup_skipped=false`.
 
 ## Touch Calibration Wizard
 
@@ -22,13 +18,13 @@ When only wizard Java/Manifest files change, `full_image_reuse.prepared_runtime`
 
 ## Partition Layout and Verification
 
-Default slim 5-partition layout with 8 GiB raw disk capacity:
+The P0 disk image defaults to 8 GiB. See `disk/LAYOUT.json` for the exact partition sizes of your build.
 
-- `super`: 3.40 GiB, 6 `_a` EROFS slices only
+- `super` occupies 4 GiB and contains six `_a` EROFS slices.
 - `metadata`: 64 MiB
 - `misc`: 4 MiB
 - `SQ2PROBE`: 1 GiB
-- `userdata`: 3.53 GiB, auto-expands on first boot
+- `userdata` starts at about 2.93 GiB and expands to fit the target disk on first boot.
 
 Verify compressed image integrity:
 

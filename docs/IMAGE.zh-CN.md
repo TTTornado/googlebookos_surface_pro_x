@@ -4,15 +4,11 @@
 
 ## 首次启动策略
 
-`surface-first-boot` 在 Android 启动完成且当前为用户 0 后：
+首次开机保留 Android 原厂设置和登录流程。触摸校准默认手动启动。仅显式指定 `sq2.calibration_autolaunch=1` 时，系统才会在前台管理员完成设置后检查是否需要提示校准。
 
-- 设置 `device_provisioned=1` / `user_setup_complete=1`；
-- 停用已安装的初始设置向导并启动 HOME；
-- 成功写入 `/data/system/surface-first-boot-v1` 后后续启动不重复执行，失败则下次重试。
+镜像清除继承的账户、Wi-Fi 和 SSH 凭据，使用新的 `userdata` 和 `metadata`。正常启动默认关闭 SSH 并锁定 root 密码。救援模式另行启用固定密码的 SSH，仅在可信网络中使用。
 
-原有 HOME 修复保留，不覆盖用户选择的桌面。`PRIVACY.json` 记录 `first_setup_preserved=false`、`first_setup_skipped=true`。
-
-镜像清除继承的账户、Wi-Fi 与 SSH 凭据，锁定 root、默认关闭 SSH，使用全新 `userdata`/`metadata`，不关闭 captive portal 探测或预置网络。跳过 Android 初始设置不跳过独立的触摸校准向导。
+`PRIVACY.json` 记录 `first_setup_preserved=true` 和 `first_setup_skipped=false`。
 
 ## 触摸校准向导
 
@@ -22,13 +18,13 @@
 
 ## 分区布局与校验
 
-默认采用精简 5 分区布局，整盘原始容量 8 GiB：
+P0 默认整盘为 8 GiB，分区大小以本次构建的 `disk/LAYOUT.json` 为准。
 
-- `super`：3.40 GiB，仅含 6 个 `_a` EROFS 切片
+- `super`：4 GiB，含 6 个 `_a` EROFS 切片
 - `metadata`：64 MiB
 - `misc`：4 MiB
 - `SQ2PROBE`：1 GiB
-- `userdata`：3.53 GiB，首次启动自动扩容
+- `userdata`：约 2.93 GiB，首次启动按目标盘空间扩容
 
 校验压缩镜像完整性：
 

@@ -355,7 +355,7 @@ if ($uidDirect -eq '0') {
         if ($uidSu -eq '0') {
             $script:RootMode = 'su'
         } else {
-            throw 'Root ADB access required. Grant root permission to Shell in KernelSU Next Manager (or enable adb root) and retry.'
+            throw 'Root ADB access required (UID 0). Use System update on the device if this shell lacks permission.'
         }
     }
 }
