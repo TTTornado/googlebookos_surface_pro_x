@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -27,7 +28,7 @@ def digest(path, algorithm='sha256'):
 
 
 def safe_name(name):
-    if '\\' in name or ':' in name or '\x00' in name:
+    if not isinstance(name, str) or not name or '\\' in name or ':' in name or '\x00' in name:
         raise ValueError('Unsafe member name: ' + repr(name))
     p = PurePosixPath(name)
     if p.is_absolute() or '..' in p.parts:
@@ -85,6 +86,11 @@ def import_bundle(archive, output, expected_sha256):
         for item in spec['downloads']:
             name = 'downloads/' + item['file']
             if name in files:
+                if item.get('git_tree'):
+                    from gitiles_archive import verify_tree
+                    with tar.extractfile(files[name]) as stream:
+                        verify_tree(stream, item['git_tree'])
+                    continue
                 h = hashlib.new(item['algorithm'].lower())
                 with tar.extractfile(files[name]) as stream:
                     for block in iter(lambda: stream.read(8 << 20), b''):
@@ -101,6 +107,55 @@ def import_bundle(archive, output, expected_sha256):
     return report
 
 
+def import_surface_export(source, output):
+    """Verify a standalone Export-SurfaceHybridDependencies.ps1 tree before staging."""
+    source, output = source.resolve(), output.resolve()
+    if output.exists() or source in output.parents:
+        raise ValueError('Select a fresh output outside the Surface export')
+    manifest = source/'SURFACE-EXPORT.json'
+    if manifest.is_symlink():
+        raise ValueError('Surface export manifest must be a regular file')
+    report = json.loads(manifest.read_text(encoding='utf-8-sig'))
+    if (not isinstance(report, dict) or not isinstance(report.get('files'), list)
+            or report.get('schema') != 1 or report.get('personal_state_collected') is not False
+            or report.get('source_mode') not in ('offline-windows-tree', 'surface-pro-x-windows')):
+        raise ValueError('Expected a shared OEM Surface export without personal state')
+    expected = {}
+    seen = set()
+    for row in report['files']:
+        if (not isinstance(row, dict) or not isinstance(row.get('sha256'), str)
+                or type(row.get('bytes')) is not int or row['bytes'] < 0):
+            raise ValueError('Invalid Surface export file metadata')
+        name = safe_name(row['path'])
+        if (name != row['path'] or name.casefold() in seen or
+                not (name.startswith('windows/System32/DriverStore/FileRepository/')
+                     or name == 'windows/System32/tcblaunch.exe')):
+            raise ValueError('Invalid or duplicate OEM path: ' + name)
+        expected[name] = row
+        seen.add(name.casefold())
+    actual = set()
+    for path in source.rglob('*'):
+        if path.is_symlink() or not (path.is_file() or path.is_dir()):
+            raise ValueError('Unexpected link or special file: ' + str(path))
+        if path.is_file() and path != manifest:
+            actual.add(path.relative_to(source).as_posix())
+    if not expected or actual != expected.keys():
+        raise ValueError('Surface export inventory mismatch')
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix='.surface-') as tmp:
+        work = Path(tmp)/'import'
+        for name, row in expected.items():
+            dst = work/'surface'/name
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source/name, dst)
+            if dst.stat().st_size != row['bytes'] or digest(dst) != row['sha256'].lower():
+                raise ValueError('Surface export size or SHA256 mismatch: ' + name)
+        shutil.copyfile(manifest, work/'surface/SURFACE-EXPORT.json')
+        result = prepare_surface(work)
+        work.rename(output)
+    return result
+
+
 def prepare_surface(output):
     """Normalize unique OEM firmware; conflicting installed versions need selection."""
     source = output/'surface/windows/System32/DriverStore/FileRepository'
@@ -110,6 +165,7 @@ def prepare_surface(output):
     mapping = {n: 'firmware/qcom/msft/surface/pro-x/'+n for n in (
         'qcadsp8180.mbn', 'qccdsp8180.mbn', 'qcslpi8180.mbn', 'qcmpss8180.mbn',
         'qcmpss8180_nm.mbn', 'qcdxkmsuc8180.mbn', 'qcvss8180.mbn', 'wlanmdsp.mbn')}
+    mapping['ipa_fws.elf'] = 'firmware/qcom/sc8180x/sq2/ipa_fws.elf'
     mapping.update({'SurfaceLightSensor.sys': 'sensors/SurfaceLightSensor.sys'})
     candidates = list(source.rglob('*')) if source.exists() else []
     def choose(name):
@@ -130,6 +186,18 @@ def prepare_surface(output):
         src = choose(name)
         if src:
             copy(src, relative)
+    launcher = output/'surface/windows/System32/tcblaunch.exe'
+    if launcher.is_file():
+        copy(launcher, 'EFI/SQ2Nat/tcblaunch.exe')
+    else:
+        result['missing'].append('tcblaunch.exe')
+    # Keep the raw MPSS export separate from the validated no-modem build input.
+    nm = dest/'firmware/qcom/msft/surface/pro-x/qcmpss8180_nm.mbn'
+    if nm.is_file():
+        from disk_image import module
+        wifi = module('wifi_mpss', 'prepare-spx-wifi-mpss-fw.py')
+        result['wifi_mpss'] = wifi.validate_wifi_mpss_bytes(nm.read_bytes())
+        copy(nm, 'wifi-mpss/qcmpss8180_nm.mbn')
     # Configs are read only from the factory sensorsconfig package, never persist.
     configs = [p for p in candidates if p.is_file() and
                any(part.lower().startswith('surfaceprox_sensorsconfig.inf_') for part in p.parts)
@@ -147,7 +215,7 @@ def prepare_surface(output):
         cmd = [sys.executable, str(ROOT/'scripts/extract-spx-light-calibration.py'),
                str(driver), str(dest/'sensors/spx-tcs3430-golden.bin')]
         run = subprocess.run(cmd, capture_output=True, text=True)
-        result['calibration'] = {'command': cmd, 'exit': run.returncode,
+        result['calibration'] = {'extractor': Path(cmd[1]).name, 'exit': run.returncode,
                                  'stdout': run.stdout, 'stderr': run.stderr}
         if run.returncode:
             result['missing'].append('valid model-default calibration')
@@ -160,8 +228,8 @@ def prepare_surface(output):
         n.startswith('config/') or n in ('qcslpi8180.mbn','SurfaceLightSensor.sys') for n in result['conflicts'])
     # Vendor WLAN/BT blobs remain raw: board-2.bin/TLV patching must follow the
     # pinned aarch64-firmware recipe, not rename an arbitrary board file.
-    result['remaining'] = ['WLAN board/TLV and Venus firmware conversion',
-                           'source-built SLPI EFI, sensor HAL/RPC/overlay/modules',
+    result['remaining'] = ['WLAN board/TLV conversion for the runtime',
+                           'prepare-venus, prepare-sensors, prepare-firmware and prepare-efi',
                            'prepared Android/QTI runtime, kernel source and camera bundle']
     (output/'SURFACE-PREPARATION.json').write_text(json.dumps(result, indent=2)+'\n')
     return result
@@ -193,16 +261,30 @@ def check_build_inputs(private):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--archive', type=Path)
+    inputs = p.add_mutually_exclusive_group()
+    inputs.add_argument('--archive', type=Path)
+    inputs.add_argument('--surface-export', type=Path, help='standalone verified OEM export from Windows')
     p.add_argument('--sha256')
     p.add_argument('--output', type=Path)
     p.add_argument('--private-root', type=Path)
+    p.add_argument('--cross-compile', help='use a host kernel compiler prefix instead of toolchain.tar.gz')
     p.add_argument('--build', action='store_true')
     p.add_argument('--build-output', type=Path)
     p.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) - 1))
     p.add_argument('--bootstrap-work', type=Path, help='fresh Linux work directory for offline source/extraction/build stages')
     p.add_argument('--bootstrap-stage', choices=('sources','toolchains','kernel','quest','android','platform','all'), default='all')
     a = p.parse_args()
+    if a.surface_export:
+        if not a.output or a.sha256 or a.bootstrap_work:
+            p.error('--surface-export requires fresh --output and no archive options')
+        surface = import_surface_export(a.surface_export, a.output)
+        print(json.dumps({'surface_assets': str(a.output.resolve()/'surface-assets'),
+                          'normalized_files': len(surface['files']), 'build_ready': False,
+                          'sensor_oem_ready': surface['sensor_oem_ready'],
+                          'missing': surface['missing'], 'conflicts': surface['conflicts'],
+                          'remaining': surface['remaining']}, indent=2))
+        if surface['missing'] or surface['conflicts'] or not surface['sensor_oem_ready']:
+            return 2
     if a.archive:
         if not a.sha256 or not a.output:
             p.error('--archive requires --sha256 and fresh --output')
@@ -229,9 +311,10 @@ def main():
             p.error('--build requires --private-root, fresh --build-output and positive --jobs')
         return subprocess.run([sys.executable, str(ROOT/'scripts/build.py'), 'full-image',
                                '--private-root', str(a.private_root.resolve()), '--graphics', 'hybrid',
-                               '--output', str(a.build_output.resolve()), '--jobs', str(a.jobs)]).returncode
-    if not a.archive and not a.private_root:
-        p.error('Specify --archive or --private-root')
+                               '--output', str(a.build_output.resolve()), '--jobs', str(a.jobs)]
+                              + (['--cross-compile', a.cross_compile] if a.cross_compile else [])).returncode
+    if not a.archive and not a.private_root and not a.surface_export:
+        p.error('Specify --archive, --surface-export or --private-root')
     return 0
 
 

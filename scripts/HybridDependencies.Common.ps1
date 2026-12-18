@@ -56,6 +56,11 @@ function Get-PinnedDependency($Spec, [string]$Destination, [string]$CacheDirecto
         }
         Move-Item -LiteralPath $partial -Destination $Destination
     }
+    if ($Spec.PSObject.Properties.Name -contains 'git_tree' -and $Spec.git_tree) {
+        & python -B (Join-Path $PSScriptRoot 'gitiles_archive.py') $Destination $Spec.git_tree
+        if ($LASTEXITCODE) { throw "Git tree mismatch: $($Spec.id)" }
+        return
+    }
     $actual = (Get-FileHash -LiteralPath $Destination -Algorithm $Spec.algorithm).Hash
     if ($actual -ine $Spec.hash) { throw "Hash mismatch: $($Spec.id); keep failed directory for inspection" }
 }

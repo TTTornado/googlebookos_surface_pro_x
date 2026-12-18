@@ -15,6 +15,15 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def verify_input(item, path):
+    if item.get('git_tree'):
+        from gitiles_archive import verify_tree
+        with path.open('rb') as stream:
+            verify_tree(stream, item['git_tree'])
+    elif digest(path, item['algorithm'].lower()) != item['hash']:
+        raise ValueError('Pinned input mismatch: '+item['id'])
+
+
 def load_module(name, filename):
     spec = importlib.util.spec_from_file_location(name, ROOT/'scripts'/filename)
     module = importlib.util.module_from_spec(spec)
@@ -180,6 +189,25 @@ def logical_partitions(source, output, base=0, total=None):
         return results
 
 
+def extract_mica_recovery(archive, raw, output):
+    """Read the pinned Google recovery once, then verify GPT and LP metadata."""
+    pin = json.loads((ROOT/'configs/sources.lock.json').read_text())['googlebook']
+    hashed = hashlib.sha256()
+    with zipfile.ZipFile(archive) as z, z.open('android-desktop_signed_recovery_image.bin') as src, raw.open('xb') as dst:
+        while chunk := src.read(8 << 20):
+            hashed.update(chunk)
+            if chunk.count(0) == len(chunk):
+                dst.seek(len(chunk), 1)
+            else:
+                dst.write(chunk)
+        dst.truncate()
+    if hashed.hexdigest() != pin['raw_sha256']:
+        raise ValueError('Recovery RAW hash mismatch')
+    layout = load_module('recovery_inspect','inspect-recovery.py').inspect(raw)
+    superpart, = [p for p in layout['partitions'] if p['name'] == 'super']
+    return logical_partitions(raw, output, superpart['offset'], superpart['bytes'])
+
+
 class Bootstrap:
     def __init__(self, imported, work):
         self.imported = Path(imported).resolve() if imported else None
@@ -205,8 +233,7 @@ class Bootstrap:
     def input(self, id):
         item = next(x for x in self.spec['downloads'] if x['id'] == id)
         path = self.imported/'downloads'/item['file']
-        if digest(path, item['algorithm'].lower()) != item['hash']:
-            raise ValueError('Pinned input mismatch: '+id)
+        verify_input(item, path)
         return path
 
     def sources(self):
@@ -240,6 +267,10 @@ class Bootstrap:
                 archive.extractall(src, filter='data')
         return tools/'android-ndk-r28c'
 
+    def rebuild_vendor(self, prefix, vendor_range, image):
+        self.run('quest-rebuild', [sys.executable, ROOT/'scripts/rebuild-quest2-v77-vendor.py',
+                 prefix, vendor_range, image, '--work-root', self.work])
+
     def quest(self):
         cfg = json.loads((ROOT/'configs/quest2-full-donor-candidate.json').read_text())
         out = self.work/'quest2'; out.mkdir()
@@ -255,8 +286,7 @@ class Bootstrap:
         else:
             shutil.copyfile(self.input('quest2-v77-prefix'),out/'prefix.bin')
             shutil.copyfile(self.input('quest2-v77-vendor-range'),out/'vendor-range.bin')
-        self.run('quest-rebuild',[sys.executable,ROOT/'scripts/rebuild-quest2-v77-vendor.py',
-                 out/'prefix.bin',out/'vendor-range.bin',out/'vendor.img','--work-root',self.work])
+        self.rebuild_vendor(out/'prefix.bin', out/'vendor-range.bin', out/'vendor.img')
         self.run('quest-extract',[sys.executable,ROOT/'scripts/extract-quest2-v77-reference.py',
                  out/'vendor.img',out/'reference','--work-root',self.work])
         self.report['quest'] = {'archive_sha256': archive_sha, 'vendor_sha256': digest(out/'vendor.img'),
@@ -267,13 +297,7 @@ class Bootstrap:
     def android(self):
         out = self.work/'android'; out.mkdir()
         raw = out/'mica-recovery.raw'
-        with zipfile.ZipFile(self.input('googlebook')) as z, z.open('android-desktop_signed_recovery_image.bin') as src, raw.open('xb') as dst:
-            shutil.copyfileobj(src, dst, 8 << 20)
-        pin = json.loads((ROOT/'configs/sources.lock.json').read_text())['googlebook']['raw_sha256']
-        if digest(raw) != pin: raise ValueError('Recovery RAW hash mismatch')
-        layout = load_module('recovery_inspect','inspect-recovery.py').inspect(raw)
-        superpart = next(p for p in layout['partitions'] if p['name']=='super')
-        logical_partitions(raw,out/'mica',superpart['offset'],superpart['bytes'])
+        extract_mica_recovery(self.input('googlebook'), raw, out/'mica')
         sparse = out/'cuttlefish-super.sparse'
         with zipfile.ZipFile(self.input('cuttlefish')) as z, z.open('super.img') as src, sparse.open('xb') as dst:
             shutil.copyfileobj(src,dst,8 << 20)

@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "android": {
+    "api": 35,
+    "build_tools_major": 35,
+    "sdk_tools": ["aapt2", "aidl", "d8", "zipalign", "apksigner"],
+    "ndk": "r28c",
+    "ndk_revision": "28.2.13676358"
+  },
+  "kernel_prefix": "aarch64-linux-gnu-",
+  "host": {
+    "git": "git", "make": "make", "gcc": "gcc", "g++": "g++",
+    "bison": "bison", "flex": "flex", "dtc": "device-tree-compiler",
+    "patchelf": "patchelf", "modinfo": "kmod", "java": "openjdk-21-jdk", "javac": "openjdk-21-jdk",
+    "fsck.erofs": "erofs-utils", "pigz": "pigz", "mcopy": "mtools", "sgdisk": "gdisk",
+    "mkfs.fat": "dosfstools", "smali": "libsmali-java", "baksmali": "libsmali-java",
+    "keytool": "openjdk-21-jdk", "aarch64-linux-gnu-gcc": "gcc-aarch64-linux-gnu",
+    "aarch64-linux-gnu-objcopy": "binutils-aarch64-linux-gnu"
+  },
+  "auxiliary": {
+    "qemu-aarch64": "qemu-user", "ninja": "ninja-build", "cmake": "cmake",
+    "clang": "clang", "meson": "meson", "pkg-config": "pkg-config", "glslangValidator": "glslang-tools"
+  }
+}

@@ -335,7 +335,7 @@ def build_parser():
                       help='prepared mica OTA base directory from scripts/prepare_mica_ota_base.py (provides upgraded target slices, JARs, and vendor build.prop)')
     full.add_argument('--boot-gnu-efi', type=Path,
                       help='GNU-EFI source for the boot-volume handoff; default PRIVATE_ROOT/kernel-6.18/gnu-efi')
-    full.add_argument('--cross-compile', help='override the compiler; default extracts PRIVATE_ROOT/kernel-6.18/toolchain.tar.gz')
+    full.add_argument('--cross-compile', help='kernel compiler prefix; defaults to CROSS_COMPILE, PATH, local tools, then bundled archive')
     full.add_argument('--build-dir', type=Path, help='fresh Linux filesystem kernel build directory')
     full.add_argument('--ota-mode', choices=('auto', 'delta', 'esp', 'full', 'super-delta'), default='auto',
                       help='OTA package build mode during full-image: auto omits super when unchanged or builds super-delta when --mica-ota-base is set')

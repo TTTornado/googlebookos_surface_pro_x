@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify a Gitiles archive by Git tree content, independent of gzip metadata."""
 import hashlib
+import tarfile
 from pathlib import PurePosixPath
 
 
@@ -51,3 +52,15 @@ def archive_tree(tar):
                             mode + b" " + encoded + b"\0" + digest))
         return object_id("tree", b"".join(value for _, value in sorted(entries)))
     return tree(root).hex()
+
+
+def verify_tree(stream, expected):
+    with tarfile.open(fileobj=stream) as archive:
+        if archive_tree(archive) != expected:
+            raise ValueError('Git tree mismatch: '+expected)
+
+
+if __name__ == '__main__':
+    import sys
+    with open(sys.argv[1], 'rb') as source:
+        verify_tree(source, sys.argv[2])

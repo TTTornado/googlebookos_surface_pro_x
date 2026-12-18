@@ -56,7 +56,10 @@ $sourceSpec = [ordered]@{schema=1;product='hybrid-sq1-sq2-6.18';repositories=@()
 )}
 Copy-Item -LiteralPath (Join-Path $cache 'test.bin') -Destination (Join-Path $cache 'donor.bin')
 Write-DependencyJson (Join-Path $mini 'configs/hybrid-dependencies.json') $sourceSpec
-& "$mini/scripts/Prepare-HybridDependencies.ps1" -Output (Join-Path $root 'no-third-party') -CacheDirectory $cache -SkipSurface
+$defaultCache = Join-Path $mini 'private/downloads'
+$null = New-Item -ItemType Directory -Path $defaultCache -Force
+Copy-Item -LiteralPath (Join-Path $cache 'test.bin') -Destination $defaultCache
+& "$mini/scripts/Prepare-HybridDependencies.ps1" -Output (Join-Path $root 'no-third-party') -SkipSurface
 $without = Get-Content (Join-Path $root 'no-third-party/MANIFEST.json') -Raw | ConvertFrom-Json
 if ($without.acquired -contains 'donor-fixture' -or $without.skipped -notcontains 'donor-fixture') { throw 'Third-party default policy failed' }
 & "$mini/scripts/Prepare-HybridDependencies.ps1" -Output (Join-Path $root 'with-third-party') -CacheDirectory $cache -SkipSurface -IncludeThirdParty

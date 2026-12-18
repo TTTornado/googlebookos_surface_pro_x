@@ -1108,17 +1108,11 @@ def assemble_runtime(private, output, compiled=None, graphics='hybrid', camera=N
         headers_ready = (ROOT / 'out/connectivity/source/headers/wifi_hal.h').is_file()
         is_fresh = connectivity_bin.is_file() and connectivity_bin.stat().st_mtime >= source_mtime
         if not is_fresh and headers_ready:
-            ndk_clang = next(
-                (
-                    cand for cand in (
-                        Path('/mnt/spx-workspace/toolchains/sq2-graphics/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang'),
-                        Path('/root/.cache/sq2-graphics/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang'),
-                    ) if cand.is_file()
-                ),
-                None,
-            )
-            if ndk_clang is not None:
-                subprocess.run(['bash', str(ROOT / 'scripts/build-sq2-connectivity.sh')], check=True)
+            from toolchains import android_cc, executable
+            ndk_clang = android_cc()
+            if executable(ndk_clang):
+                subprocess.run(['bash', str(ROOT / 'scripts/build-sq2-connectivity.sh')], check=True,
+                               env=dict(os.environ, SQ2_ANDROID_CC=str(ndk_clang)))
                 is_fresh = connectivity_bin.is_file() and connectivity_bin.stat().st_mtime >= source_mtime
         if connectivity_bin.is_file():
             require(is_fresh, 'Stale out/connectivity/libsq2-wifi-hal.so; rebuild via scripts/build-sq2-connectivity.sh')
@@ -1410,7 +1404,8 @@ def build(args, compile_kernel):
             patch_report = apply_kernel_patches(kernel_patches, extracted/'kernel', args.output, run,
                                                 external_source=extracted/'external',
                                                 extra_patch_dirs=extra_patches)
-        cross=args.cross_compile
+        from toolchains import cross_prefix
+        cross=cross_prefix(args.cross_compile)
         if cross is None:
             toolchain=build_dir.parent/(build_dir.name+'-toolchain')
             require(not toolchain.exists(),'Toolchain extraction directory must be fresh')

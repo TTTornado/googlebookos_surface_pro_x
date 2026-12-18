@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Build the offline Android wizard and strict AArch64 calibration profile tool."""
 from pathlib import Path
+import toolchains
 import argparse,hashlib,json,os,subprocess,tempfile,zipfile
 
 def build(root, output=None):
     root=Path(root);src=root/'probe/touch-calibration'
-    sdk=Path(os.environ.get('SQ2_ANDROID_SDK', '/root/.cache/sq2-graphics/sdk'))
-    platform=sdk/'android-35/android.jar';tools=sdk/'android-15'
+    sdk = toolchains.find_sdk()[0]
+    platform, tools = toolchains.sdk_paths(sdk)
     key=Path(os.environ.get('SQ2_CALIBRATION_KEYSTORE',str(root/'private/touch-calibration/signing.keystore')))
     key.parent.mkdir(parents=True,exist_ok=True)
     if not key.exists():

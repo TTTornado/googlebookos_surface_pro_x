@@ -21,6 +21,7 @@ param(
 $repo = Split-Path $PSScriptRoot -Parent
 $spec = Get-Content -LiteralPath (Join-Path $repo 'configs/hybrid-dependencies.json') -Raw | ConvertFrom-Json
 if ($Plan) { $spec | ConvertTo-Json -Depth 30; return }
+if (-not $CacheDirectory) { $CacheDirectory = Join-Path $repo 'private/downloads' }
 foreach ($id in $DownloadIds) { if ($id -notin $spec.downloads.id) { throw "Unknown download id: $id" } }
 foreach ($id in $RepositoryIds) { if ($id -notin $spec.repositories.id) { throw "Unknown repository id: $id" } }
 $out = New-DependencyDirectory $Output

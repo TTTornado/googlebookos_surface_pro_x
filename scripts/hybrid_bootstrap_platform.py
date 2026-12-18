@@ -35,7 +35,6 @@ def kernel(b):
 
 
 def materialize_hidl(b, out):
-    from gitiles_archive import archive_tree
     out.mkdir(parents=True)
     for item in b.spec['downloads']:
         material = item.get('materialize', {})
@@ -44,8 +43,6 @@ def materialize_hidl(b, out):
         if material['archive']:
             target.mkdir(parents=True, exist_ok=True)
             with tarfile.open(source) as tar:
-                if item.get('git_tree') and archive_tree(tar) != item['git_tree']:
-                    raise ValueError('HIDL Git tree mismatch: '+item['id'])
                 tar.extractall(target, filter='data')
         else:
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -59,7 +56,7 @@ def materialize_hidl(b, out):
               '-randroid.hidl:'+str(out/'hal/android/hidl'), api], env)
 
 
-def platform(b, sources=None, toolchains=None, files=None):
+def platform(b, sources=None, toolchains=None, files=None, *, native_tools=None):
     from hybrid_bootstrap import ROOT, digest
     sources = Path(sources or b.work/'sources').resolve()
     toolchains = Path(toolchains or b.work/'toolchains').resolve()
@@ -67,11 +64,14 @@ def platform(b, sources=None, toolchains=None, files=None):
     out = b.work/'platform'; out.mkdir()
     # Explicit inputs are recorded; these override flags are for isolated tests,
     # not a search for another developer's cache or an accepted clean-room build.
-    b.report['platform_inputs'] = dict(sources=str(sources), toolchains=str(toolchains), files=str(files))
+    b.report['platform_inputs'] = dict(sources=str(sources), files=str(files))
     staged = out/'toolchains'; staged.mkdir()
-    for name, target in (
-        ('sq2-graphics', toolchains/'sq2-graphics'),
-        ('sq2-c2-native-reference', sources/'aosp-frameworks-native')):
+    targets = {'sq2-c2-native-reference': sources/'aosp-frameworks-native',
+               'sq2-c2-hardware-interfaces': sources/'aosp-camera-sensor-interfaces'}
+    if native_tools is None:
+        b.report['platform_inputs']['toolchains'] = str(toolchains)
+        targets['sq2-graphics'] = toolchains/'sq2-graphics'
+    for name, target in targets.items():
         if not target.is_dir(): raise ValueError('Missing explicit source/tools: '+str(target))
         (staged/name).symlink_to(target)
     dependencies = out/'camera-deps'; dependencies.mkdir()
@@ -92,32 +92,29 @@ def platform(b, sources=None, toolchains=None, files=None):
     # filesystem is copied into runtime; builders consume named ELF inputs.
     for group in ('system_a/system','system_ext_a','product_a','vendor_a'):
         for path in sorted((files/group/'lib64').glob('*.so')):
-            if not (libraries/path.name).exists(): (libraries/path.name).symlink_to(path)
-    ndk = staged/'sq2-graphics/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64'
-    aidl = staged/'sq2-graphics/sdk/android-15/aidl'
+            if not path.is_symlink() and path.is_file() and not (libraries/path.name).exists():
+                (libraries/path.name).symlink_to(path)
+    aidl, ndk = native_tools or (staged/'sq2-graphics/sdk/android-15/aidl',
+                                 staged/'sq2-graphics/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64')
     b.run('camera-aidl', [sys.executable, ROOT/'scripts/build-spx-camera-aidl.py', interfaces,
           aidl, ndk, out/'camera-aidl', '--binder-headers', sources/'aosp-frameworks-native/libs/binder/ndk'])
     b.run('camera-provider', [sys.executable, ROOT/'scripts/build-spx-camera-provider.py', dependencies,
           out/'camera-aidl', libraries, staged, out/'camera-provider', '--platform-headers', headers,
-          '--binder-library', libraries/'libbinder_ndk.so'])
+          '--binder-library', libraries/'libbinder_ndk.so', '--ndk-llvm', ndk])
     materialize_hidl(b, staged/'sq2-quest2-hidl')
     b.run('sensor-hal', [sys.executable, ROOT/'scripts/build-spx-sensor-hal.py', interfaces,
-                        staged, libraries, out/'sensor-hal'])
-    b.run('sensor-overlay', [sys.executable, ROOT/'scripts/build-spx-sensor-overlay.py', staged,
-                            out/'sensor-overlay', '--keystore', out/'overlay.keystore'])
-    outputs = ('camera-provider','sensor-hal/sensors.spx.so','sensor-hal/subhal-test',
-               'sensor-overlay/spx-sensors-overlay.apk')
+                        staged, libraries, out/'sensor-hal', '--ndk-llvm', ndk])
+    outputs = ['camera-provider','sensor-hal/sensors.spx.so','sensor-hal/subhal-test']
+    if native_tools is None:
+        b.run('sensor-overlay', [sys.executable, ROOT/'scripts/build-spx-sensor-overlay.py', staged,
+                                out/'sensor-overlay'])
+        outputs.append('sensor-overlay/spx-sensors-overlay.apk')
     b.report['platform_outputs'] = {n: digest(out/n) for n in outputs}
     b.report['platform_hardware_tested'] = False
     b.save()
 
 
-def camera_graphics(b, platform_work=None, interfaces=None, quest_vendor=None):
-    from hybrid_bootstrap import ROOT, load_module, digest
-    from full_image_camera import write_inputs
-    out = Path(platform_work or b.work/'platform').resolve()
-    interfaces = Path(interfaces or b.work/'sources/aosp-camera-sensor-interfaces').resolve()
-    quest = Path(quest_vendor or b.work/'quest2/reference/vendor').resolve()
+def mapper_headers(b, out, interfaces, aidl):
     refs = out/'mapper-references'; refs.mkdir()
     for item in b.spec['downloads']:
         material = item.get('materialize', {})
@@ -130,22 +127,36 @@ def camera_graphics(b, platform_work=None, interfaces=None, quest_vendor=None):
              interfaces/'graphics/common/aidl/aidl_api/android.hardware.graphics.common/5']
     frozen_hash = (refs/'allocator-v2.hash').read_text().strip().splitlines()[-1]
     for n, source in enumerate(sorted((refs/'allocator-aidl').rglob('*.aidl'))):
-        b.run('allocator-aidl-'+str(n), [out/'toolchains/sq2-graphics/sdk/android-15/aidl',
+        b.run('allocator-aidl-'+str(n), [aidl,
               '--lang=ndk','--structured','--stability=vintf','--version=2','--hash='+frozen_hash,
               '--out='+str(out/'allocator/src'),'--header_out='+str(out/'allocator/include')]+
               ['-I'+str(p) for p in roots]+[source])
     common = out/'toolchains/sq2-c2-aidl-generated'; common.mkdir()
     (common/'include').symlink_to(out/'camera-aidl/include')
+
+
+def camera_graphics(b, platform_work=None, interfaces=None, quest_vendor=None):
+    out = Path(platform_work or b.work/'platform').resolve()
+    interfaces = Path(interfaces or b.work/'sources/aosp-camera-sensor-interfaces').resolve()
+    quest = Path(quest_vendor or b.work/'quest2/reference/vendor').resolve()
+    mapper_headers(b, out, interfaces, out/'toolchains/sq2-graphics/sdk/android-15/aidl')
+    build_camera_bundle(b, out, quest, out)
+
+
+def build_camera_bundle(b, out, quest, work, llvm=None):
+    from hybrid_bootstrap import ROOT, load_module, digest
+    from full_image_camera import write_inputs
+    refs = out/'mapper-references'
     inputs = dict(toolchains=out/'toolchains', platform_headers=refs/'include',
                   layout_headers=out/'camera-aidl/include', hidl_headers=out/'toolchains/sq2-quest2-hidl/include',
                   allocator_headers=out/'allocator/include', graphics_library_dirs=[quest/'lib64',out/'lib64'])
     builder = load_module('camera_bundle', 'build-spx-camera-bundle.py')
-    recipe = out/'camera-graphics-commands.json'
-    recipe.write_text(json.dumps({'commands':builder.graphics_commands(inputs)},indent=2)+'\n')
+    recipe = work/'camera-graphics-commands.json'
+    recipe.write_text(json.dumps({'commands':builder.graphics_commands(inputs, llvm=llvm)},indent=2)+'\n')
     b.run('camera-graphics', [sys.executable, ROOT/'scripts/build-spx-camera-graphics.py',recipe,
-                             ROOT/'probe/graphics', out/'camera-graphics'])
+                             ROOT/'probe/graphics', work/'camera-graphics'])
     files = {'provider':(out/'camera-provider').read_bytes()}
-    files.update({name:(out/'camera-graphics'/name).read_bytes()
+    files.update({name:(work/'camera-graphics'/name).read_bytes()
                   for name in ('mapper.quest2.so','quest2-allocator5-service')})
     bundle = b.work/'build-inputs/camera'
     write_inputs(files, bundle, source_only=True)

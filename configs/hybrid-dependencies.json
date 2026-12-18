@@ -10,6 +10,22 @@
       "file": "mica-recovery.zip"
     },
     {
+      "id": "grub-common-amd64",
+      "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/grub2/grub-common_2.12-1ubuntu7.3_amd64.deb",
+      "algorithm": "SHA256",
+      "hash": "464e7c3a9f261b2120a6755fbf753384669c666a5cc7cd571cf836d6da88373f",
+      "bytes": 2120094,
+      "file": "grub-common_2.12-1ubuntu7.3_amd64.deb"
+    },
+    {
+      "id": "grub-efi-arm64-bin",
+      "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/grub2-unsigned/grub-efi-arm64-bin_2.12-1ubuntu7.3_arm64.deb",
+      "algorithm": "SHA256",
+      "hash": "d43219525621449cd795dd0a932f28729ea7da391115d84436c90521ab30ed31",
+      "bytes": 1528564,
+      "file": "grub-efi-arm64-bin_2.12-1ubuntu7.3_arm64.deb"
+    },
+    {
       "id": "cuttlefish",
       "url": "https://ci.android.com/builds/submitted/16373615/aosp_cf_arm64_only_phone-userdebug/latest/aosp_cf_arm64_only_phone-img-16373615.zip",
       "algorithm": "SHA256",
@@ -78,6 +94,8 @@
       "algorithm": "SHA256",
       "hash": "98b9e13005527fb17a529be8b7da4842e8c6d207608f225f50a5ad2e76616eb8",
       "file": "hwservicemanager-android-16.0.0_r1.tar.gz",
+      "git_commit": "ffd89904befa58cabb0813f11a414070f55f6a92",
+      "git_tree": "dd698c47de5c68e6305c0fce9831fdd1cdc679a3",
       "provenance": "configs/quest2-hidl-build.json"
     },
     {
@@ -115,7 +133,8 @@
       "algorithm": "SHA256",
       "hash": "bdecf979fd59db67f0b98c0a67e33eb88a8db3ce7fc5edad906e7d5fbc689617",
       "file": "system-media.tar.gz",
-      "git_commit": "f01e84b958fb6a887dc0e74e4b5ebd159f03860a"
+      "git_commit": "f01e84b958fb6a887dc0e74e4b5ebd159f03860a",
+      "git_tree": "40a2fadaec44745ae5c1ffd8d99b75fe0e373371"
     },
     {
       "id": "camera-jpeg",
@@ -123,7 +142,8 @@
       "algorithm": "SHA256",
       "hash": "5fdd7d5dddf121c690dd69dc6815ad310d9d55e3ee095974e11e803dc86a706a",
       "file": "jpeg.tar.gz",
-      "git_commit": "6cedbd6ff13946bef76a015693d02723b0d3226e"
+      "git_commit": "6cedbd6ff13946bef76a015693d02723b0d3226e",
+      "git_tree": "f2461a35fc068959be4a35b1a105fdb6b781e40f"
     },
     {
       "id": "camera-core",
@@ -131,7 +151,8 @@
       "algorithm": "SHA256",
       "hash": "8bac2d09d3b42e0600b2f2ea2c444359ea24e4f93a552c655f250e71b2151ca5",
       "file": "cutils-headers.tar.gz",
-      "git_commit": "68be0c2c0006a0740d0b1809abe4717308f90d15"
+      "git_commit": "68be0c2c0006a0740d0b1809abe4717308f90d15",
+      "git_tree": "4268f5736daa8737e18abac2c8968e8dc27ffeb3"
     },
     {
       "id": "hidl-input-00",
@@ -366,6 +387,19 @@
         "archive": true
       },
       "git_tree": "87609375888ac1154b3d12f093ab42073d8e1f0c"
+    },
+    {
+      "id": "hidl-input-current",
+      "url": "https://android.googlesource.com/platform/system/libhidl/+/android-12.0.0_r1/transport/current.txt?format=TEXT",
+      "algorithm": "SHA256",
+      "hash": "d9d892527ffd4d6569da1e5cccc88636ff62ae7fe88f85e81cb5add371348967",
+      "file": "hidl-current.txt",
+      "encoding": "base64",
+      "materialize": {
+        "group": "hidl",
+        "destination": "hal/android/hidl/current.txt",
+        "archive": false
+      }
     },
     {
       "id": "hidl-input-18",
@@ -769,7 +803,8 @@
       "file": "libhardware-include-all.tar.gz",
       "url": "https://android.googlesource.com/platform/hardware/libhardware/+archive/cd2b68d71a1dd9a45668ddd9a507000ccd7ff114/include_all.tar.gz",
       "algorithm": "SHA256",
-      "hash": "7ceeccdabe8c98afe61ab935578aa3d55e269cdb9cd6538da3e87d98bf538742"
+      "hash": "7ceeccdabe8c98afe61ab935578aa3d55e269cdb9cd6538da3e87d98bf538742",
+      "git_tree": "3ca9b1590ea7c6890d42923b12efca3abb7bb6c0"
     }
   ],
   "repositories": [
@@ -901,7 +936,7 @@
     },
     {
       "id": "boot-runtime-template",
-      "reason": "Prepared board.dts/EFI/template layout/full-image-runtime required; public recovery ZIP is not template.img.",
+      "reason": "Surface EFI launchers, board firmware and sanitized full-image-runtime remain separate. prepare-base provides Mica slices, Android framework inputs and GRUB. The matching kernel export supplies the board DTB.",
       "channel": "docs/BUILD.md and scripts/full_image.py import_private; generic sanitized inputs only"
     },
     {

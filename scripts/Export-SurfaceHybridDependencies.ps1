@@ -25,7 +25,7 @@ if ($windows.TrimEnd('\') -ieq $env:windir.TrimEnd('\')) {
 }
 # Original INF names, not unstable oemNN.inf numbers. Export all installed
 # versions separately; downstream refuses ambiguous different payloads.
-$prefix = '^(qcbtfmuart8180|qcdx8180|qcwlan8180|surfaceprox_(mcfg|subextadsp|subextcdsp|subextmpss|subextscss|sensorsconfig)|surfacelightsensor)\.inf_'
+$prefix = '^(qcbtfmuart8180|qcdx8180|qcwlan8180|qcipa8180|surfaceprox_(mcfg|subextadsp|subextcdsp|subextmpss|subextscss|sensorsconfig)|surfacelightsensor)\.inf_'
 $packages = @()
 foreach ($dir in Get-ChildItem -LiteralPath $store -Directory | Sort-Object Name) {
     if ($dir.Name -notmatch $prefix) { continue }
@@ -42,7 +42,7 @@ $tcb = Join-Path $windows 'System32/tcblaunch.exe'
 if (Test-Path -LiteralPath $tcb -PathType Leaf) { Copy-DependencyFile $tcb (Join-Path $out 'windows/System32/tcblaunch.exe') }
 $inventory = @(Get-DependencyInventory $out)
 $checks = [ordered]@{}
-foreach ($name in @('qcadsp8180.mbn','qccdsp8180.mbn','qcslpi8180.mbn','qcvss8180.mbn','wlanmdsp.mbn','crbtfw21.tlv','SurfaceLightSensor.sys','config_list.txt','tcblaunch.exe')) {
+foreach ($name in @('qcadsp8180.mbn','qccdsp8180.mbn','qcslpi8180.mbn','qcvss8180.mbn','wlanmdsp.mbn','crbtfw21.tlv','SurfaceLightSensor.sys','config_list.txt','tcblaunch.exe','ipa_fws.elf')) {
     $checks[$name] = @($inventory | Where-Object { [IO.Path]::GetFileName($_.path) -ieq $name }).Count -gt 0
 }
 $baseline = Get-Content -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'configs/sensors-baseline.json') -Raw | ConvertFrom-Json
