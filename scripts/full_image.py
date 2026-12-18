@@ -1325,7 +1325,7 @@ def build(args, compile_kernel):
     sensors = None
     if not getattr(args, 'without_sensors', False):
         from full_image_sensors import load
-        sensors = load(getattr(args, 'sensor_inputs', None) or private/'sensors')
+        sensors = load(getattr(args, 'sensor_inputs', None) or private/'sensors', source_build=not reuse)
     gnss = None
     if not getattr(args, 'without_gnss', False):
         from full_image_gnss import HAL_TARGET as GNSS_HAL_TARGET, load as load_gnss

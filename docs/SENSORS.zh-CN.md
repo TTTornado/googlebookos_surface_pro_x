@@ -4,6 +4,12 @@
 
 ## 默认构建
 
+先完成微软恢复包整理、`prepare-platform` 和 `prepare-venus`。首次运行 `python3 scripts/build.py prepare-sensors --download`，也可在 Windows 用 `--fetch-only` 缓存并核验四个固定提交，再在 WSL 运行不带下载参数的同一命令。
+
+标准流程校验子 HAL、型号配置、默认光学校准和 SLPI 固件，构建静态 hexagonrpcd、匹配 Venus 的 PAS12 EFI 和签名 RRO。默认使用 `SPX_ADVANCED_CONTROL_KEYSTORE` 或 `private/advanced-control/signing.keystore`。升级已部署设备时须核对原证书，必要时用 `--keystore` 显式指定。缺少密钥即停止。签名验证记录在 `out/sensors-*/build/sensor-overlay.log`。
+
+默认输出 `private/build-inputs/sensors/`，已有目录不会覆盖。schema 2 不含内核模块，仅供源码构建。组件复用仍需包含匹配模块的 schema 1 包。切换 Venus 版本时，在新输入根重新打包。
+
 `build.py full-image` 必须提供传感器输入（默认 `PRIVATE_ROOT/sensors`，或通过 `--sensor-inputs` 指定）。总流程见 [STANDARD-BUILD](STANDARD-BUILD.zh-CN.md)。
 
 ```sh
@@ -12,7 +18,9 @@ python3 scripts/build.py full-image --graphics hybrid \
   --camera-inputs /path/to/camera --output out/new-full-image --esp-only
 ```
 
-`source` 内核模式下会针对当前内核重编 TCS3430、SLPI PAS 与 FastRPC 模块；`prebuilt` 模式核验 ARM64 架构与内核 ABI。SLPI 固件安装至 ESP firmware 树，带 PAS12 的 `qebspil` 与对应 DT 成对安装。
+构建时针对当前内核重编 TCS3430、SLPI PAS 与 FastRPC 模块。SLPI 固件安装至 ESP firmware 树，带 PAS12 的 `qebspil` 与对应 DT 成对安装。
+
+## 手动生成含模块的 schema 1 包
 
 打包传感器输入前先构建源码产物并准备共用 OEM 资料：
 

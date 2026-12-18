@@ -18,8 +18,12 @@ from hybrid_bootstrap import ROOT, digest
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    for name in ('surface-assets','kernel-components','platform-components','sources-root','venus-firmware','output'):
+    for name in ('surface-assets','platform-components','sources-root','venus-firmware','output'):
         p.add_argument('--'+name, type=Path, required=True)
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--kernel-components', type=Path)
+    mode.add_argument('--source-only', action='store_true')
+    p.add_argument('--overlay', type=Path)
     p.add_argument('--reuse-rpc', type=Path, help='explicit previously compiled static ARM64 hexagonrpcd')
     p.add_argument('--reuse-efi', type=Path, help='explicit previously compiled PAS12 EFI')
     p.add_argument('--cross-compile', default='aarch64-linux-gnu-')
@@ -61,12 +65,17 @@ def main():
         run([sys.executable,ROOT/'scripts/prepare-spx-wifi-mpss-efi.py',slpi,child])
         run(['make','-C',child,'CROSS_COMPILE='+a.cross_compile,'-j'+str(a.jobs)])
         efi = child/'out/qebspilaa64.efi'
-    modules = a.output/'modules'; modules.mkdir()
-    for sub, name in (('sensor-als','spx-tcs3430'),('sensor-slpi','spx-slpi-pas'),('sensor-slpi','fastrpc')):
-        shutil.copyfile(a.kernel_components/sub/(name+'.ko'), modules/(name+'.ko'))
+    from venus_firmware import verify_efi
+    verify_efi(a.venus_firmware.read_bytes(), efi.read_bytes())
+    module_args = ['--source-only']
+    if a.kernel_components:
+        modules = a.output/'modules'; modules.mkdir()
+        for sub, name in (('sensor-als','spx-tcs3430'),('sensor-slpi','spx-slpi-pas'),('sensor-slpi','fastrpc')):
+            shutil.copyfile(a.kernel_components/sub/(name+'.ko'), modules/(name+'.ko'))
+        module_args = ['--modules', modules]
     platform = a.platform_components/'platform'
-    run([sys.executable,ROOT/'scripts/build-spx-sensor-bundle.py','--modules',modules,
-         '--hal',platform/'sensor-hal/sensors.spx.so','--overlay',platform/'sensor-overlay/spx-sensors-overlay.apk',
+    run([sys.executable,ROOT/'scripts/build-spx-sensor-bundle.py',*module_args,
+         '--hal',platform/'sensor-hal/sensors.spx.so','--overlay',a.overlay or platform/'sensor-overlay/spx-sensors-overlay.apk',
          '--rpc',rpc,'--efi',efi,'--config',a.surface_assets/'sensors/config',
          '--calibration',a.surface_assets/'sensors/spx-tcs3430-golden.bin',
          '--firmware',a.surface_assets/'firmware/qcom/msft/surface/pro-x/qcslpi8180.mbn',

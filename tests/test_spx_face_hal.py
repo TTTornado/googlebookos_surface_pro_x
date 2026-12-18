@@ -213,8 +213,9 @@ class FaceHalTests(unittest.TestCase):
             capture_output=True,
             check=True,
         )
-        for flag in ("--without-hall-lid", "--enable-hall-lid", "--face-hal", "--without-face"):
+        for flag in ("--without-hall-lid", "--face-hal", "--without-face"):
             self.assertIn(flag, res.stdout)
+        self.assertNotIn("--enable-hall-lid", res.stdout)
 
     def test_host_cpp_asan_ubsan_suite_and_cli_self_test(self):
         builder = _load_module("build_spx_face_hal", "scripts/build-spx-face-hal.py")
@@ -278,7 +279,7 @@ class FaceHalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="spx-face-overlay-test-") as td:
             apk = overlay_builder.build_overlay(Path(td), ephemeral_keystore=True)
             self.assertTrue(apk.is_file())
-            aapt2 = overlay_builder.DEFAULT_SDK / "android-15/aapt2"
+            aapt2 = overlay_builder.toolchains.sdk_paths(overlay_builder.DEFAULT_SDK)[1] / "aapt2"
             dumped = subprocess.check_output([str(aapt2), "dump", "resources", str(apk)], text=True)
             self.assertIn("config_face_settings_should_manage_preview", dumped)
             self.assertIn("false", dumped)

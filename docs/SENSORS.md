@@ -4,6 +4,12 @@ Shared component fingerprints are recorded in `configs/sensors-baseline.json`. T
 
 ## Default Build
 
+Prepare the normalized Microsoft recovery assets, run `prepare-platform` and select a profile with `prepare-venus`. Run `python3 scripts/build.py prepare-sensors --download` once. To split Windows and WSL, use `--fetch-only` to cache and verify four pinned repositories on Windows, then build offline without either flag in WSL.
+
+The command verifies the sub-HAL, model configs, default optical calibration and SLPI firmware. It builds static hexagonrpcd, the Venus-matched PAS12 EFI and a signed RRO. Signing uses `SPX_ADVANCED_CONTROL_KEYSTORE` or `private/advanced-control/signing.keystore`. Check the deployed certificate before upgrades and supply the original key with `--keystore` when needed. Missing keys stop the build. See `out/sensors-*/build/sensor-overlay.log` for certificate verification.
+
+The default output is `private/build-inputs/sensors/`. Existing directories are never overwritten. Schema 2 omits modules and requires a source build. Component reuse requires a complete schema 1 bundle with matching modules. Repackage in a fresh input root when switching Venus profiles.
+
 `build.py full-image` requires sensor inputs (`PRIVATE_ROOT/sensors` by default, or `--sensor-inputs`). See [STANDARD-BUILD](STANDARD-BUILD.md) for the overall flow.
 
 ```sh
@@ -12,7 +18,9 @@ python3 scripts/build.py full-image --graphics hybrid \
   --camera-inputs /path/to/camera --output out/new-full-image --esp-only
 ```
 
-In `source` kernel mode, TCS3430, SLPI PAS, and FastRPC modules are rebuilt against the active kernel build; `prebuilt` mode verifies ARM64 architecture and kernel ABI. SLPI firmware is installed into the ESP firmware tree, and `qebspil` with PAS12 is installed paired with the corresponding DT.
+TCS3430, SLPI PAS, and FastRPC modules are rebuilt against the active kernel build. SLPI firmware is installed into the ESP firmware tree, and `qebspil` with PAS12 is installed paired with the corresponding DT.
+
+## Manual schema 1 packaging with modules
 
 Prepare source artifacts and shared OEM assets before assembling the sensor bundle:
 

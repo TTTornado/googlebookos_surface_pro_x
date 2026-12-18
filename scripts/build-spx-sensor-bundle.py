@@ -3,14 +3,17 @@
 from pathlib import Path
 import argparse, hashlib, importlib.util, json, shutil
 p=argparse.ArgumentParser(description=__doc__)
-for name in ('modules','hal','overlay','rpc','config','calibration','firmware','efi','output'):
+mode=p.add_mutually_exclusive_group(required=True)
+mode.add_argument('--modules',type=Path)
+mode.add_argument('--source-only',action='store_true')
+for name in ('hal','overlay','rpc','config','calibration','firmware','efi','output'):
     p.add_argument('--'+name,type=Path,required=True)
 a=p.parse_args()
 root=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('sensors',root/'scripts/full_image_sensors.py')
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 inputs={
-    **{'modules/'+n+'.ko':a.modules/(n+'.ko') for n in ('spx-tcs3430','spx-slpi-pas','fastrpc')},
+    **{'modules/'+n+'.ko':a.modules/(n+'.ko') for n in ('spx-tcs3430','spx-slpi-pas','fastrpc') if a.modules},
     'sensors.spx.so':a.hal, 'spx-sensors-overlay.apk':a.overlay, 'hexagonrpcd':a.rpc,
     'spx-tcs3430-golden.bin':a.calibration, 'qebspilaa64.efi':a.efi, m.FIRMWARE:a.firmware,
 }
@@ -23,6 +26,8 @@ a.output.mkdir(parents=True,exist_ok=False)
 for name,source in inputs.items():
     target=a.output/name;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(source,target)
 manifest={'schema':1,'sha256':{n:hashlib.sha256((a.output/n).read_bytes()).hexdigest() for n in inputs}}
+if a.source_only:
+    manifest.update(schema=2, modules_require_source_build=True)
 (a.output/'sensors-bundle.json').write_text(json.dumps(manifest,indent=2)+'\n')
-m.load(a.output)
+m.load(a.output,source_build=a.source_only)
 print(a.output.resolve())

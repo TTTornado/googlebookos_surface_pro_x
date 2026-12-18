@@ -6,42 +6,18 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import toolchains
 import struct
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 GNSS_DIR = ROOT / "probe/gnss"
 
-DEFAULT_INTERFACES = Path(
-    os.environ.get(
-        "SQ2_HARDWARE_INTERFACES",
-        "/mnt/spx-workspace/toolchains/sq2-c2-hardware-interfaces",
-    )
-)
-DEFAULT_AIDL = Path(
-    os.environ.get(
-        "SQ2_AIDL_BIN",
-        "/mnt/spx-workspace/toolchains/sq2-graphics/sdk/android-15/aidl",
-    )
-)
-DEFAULT_NDK_LLVM = Path(
-    os.environ.get(
-        "SQ2_NDK_LLVM",
-        "/mnt/spx-workspace/toolchains/sq2-graphics/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64",
-    )
-)
-DEFAULT_BINDER_HEADERS = Path(
-    os.environ.get(
-        "SQ2_BINDER_HEADERS",
-        "/mnt/spx-workspace/toolchains/sq2-c2-native-reference/libs/binder/ndk",
-    )
-)
-DEFAULT_BINDER_LIB = Path(
-    os.environ.get(
-        "SQ2_BINDER_LIB",
-        "/mnt/spx-workspace/chromebookOS/out/hybrid-finish-platform-integrated-20261116-v2/platform/lib64/libbinder_ndk.so",
-    )
-)
+DEFAULT_INTERFACES = toolchains.platform_path("SQ2_HARDWARE_INTERFACES", "sq2-c2-hardware-interfaces")
+DEFAULT_AIDL = toolchains.aidl()
+DEFAULT_NDK_LLVM = toolchains.find_llvm()[0]
+DEFAULT_BINDER_HEADERS = toolchains.platform_path("SQ2_BINDER_HEADERS", "sq2-c2-native-reference/libs/binder/ndk")
+DEFAULT_BINDER_LIB = toolchains.binder_lib()
 
 EM_AARCH64 = 183
 

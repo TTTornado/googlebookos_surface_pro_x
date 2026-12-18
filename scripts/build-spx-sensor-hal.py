@@ -4,12 +4,13 @@ import argparse,os,subprocess
 from pathlib import Path
 p=argparse.ArgumentParser(description=__doc__)
 for name in ('interfaces','toolchains','libraries','output'):p.add_argument(name,type=Path)
+p.add_argument('--ndk-llvm', type=Path)
 a=p.parse_args()
 root=Path(__file__).resolve().parents[1]
 interfaces,tc,libs,out=(getattr(a,n).resolve() for n in ('interfaces','toolchains','libraries','output'))
 out.mkdir(parents=True,exist_ok=False)
 hidl=tc/'sq2-quest2-hidl'
-ndk=tc/'sq2-graphics/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64'
+ndk=a.ndk_llvm or tc/'sq2-graphics/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64'
 env=dict(os.environ,LD_LIBRARY_PATH=str(hidl))
 for version in ('1.0','2.0','2.1'):
  subprocess.run([str(hidl/'hidl-gen'),'-o',str(out/'generated'),'-Lc++-headers',

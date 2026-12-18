@@ -431,6 +431,8 @@ def build_parser():
     venus.add_argument('--private-root', type=Path, default=DEFAULT_PRIVATE)
     import prepare_camera
     prepare_camera.arguments(commands.add_parser('prepare-camera', help='build camera inputs with Quest 2 v77 libraries'), DEFAULT_PRIVATE)
+    import prepare_sensors
+    prepare_sensors.arguments(commands.add_parser('prepare-sensors', help='build sensor inputs for a source kernel'), DEFAULT_PRIVATE)
     return parser
 
 
@@ -444,6 +446,9 @@ def main(argv=None):
         if args.operation == 'prepare-venus':
             from venus_firmware import stage
             report = stage(args.inputs, args.private_root, args.profile, args.download)
+        elif args.operation == 'prepare-sensors':
+            from prepare_sensors import prepare
+            report = prepare(args)
         elif args.operation == 'prepare-camera':
             from prepare_camera import prepare
             report = prepare(args)

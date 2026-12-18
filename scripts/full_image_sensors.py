@@ -9,23 +9,33 @@ FILES = ('modules/spx-tcs3430.ko', 'modules/spx-slpi-pas.ko', 'modules/fastrpc.k
          'sensors.spx.so', 'spx-sensors-overlay.apk', 'hexagonrpcd',
          'spx-tcs3430-golden.bin', 'qebspilaa64.efi', FIRMWARE)
 
-def load(bundle):
+def model_configs():
+    baseline = json.loads((ROOT/'configs/sensors-baseline.json').read_text())
+    return {name for name in baseline['files'] if name.startswith('config/')}
+
+
+def load(bundle, source_build=False):
     bundle = Path(bundle)
     manifest = json.loads((bundle/'sensors-bundle.json').read_text())
-    if manifest.get('schema') != 1:
+    expected = set(FILES)
+    if manifest.get('schema') == 2:
+        if not source_build or manifest.get('modules_require_source_build') is not True:
+            raise ValueError('Sensor bundle requires a source kernel build')
+        expected = {n for n in FILES if not n.endswith('.ko')} | model_configs()
+    elif manifest.get('schema') != 1:
         raise ValueError('Unsupported sensor bundle schema')
     names = set(manifest['sha256'])
-    if not set(FILES) <= names or 'config/config_list.txt' not in names:
+    if not expected <= names or 'config/config_list.txt' not in names:
         raise ValueError('Incomplete sensor bundle')
-    for name in names - set(FILES):
-        if (not name.startswith('config/') or len(Path(name).parts) != 2 or
+    for name in names - expected:
+        if (manifest['schema'] == 2 or not name.startswith('config/') or len(Path(name).parts) != 2 or
             not (name.endswith('.json') or name == 'config/config_list.txt')):
             raise ValueError('Unexpected sensor bundle path: '+name)
     files = {name: (bundle/name).read_bytes() for name in sorted(names)}
     for name, data in files.items():
         if not data or hashlib.sha256(data).hexdigest() != manifest['sha256'][name]:
             raise ValueError('Sensor bundle integrity: '+name)
-    for name in tuple(n for n in FILES if n.endswith(('.ko', '.so'))) + ('hexagonrpcd',):
+    for name in tuple(n for n in expected if n.endswith(('.ko', '.so'))) + ('hexagonrpcd',):
         data=files[name]
         require(data[:6] == b'\x7fELF\x02\x01' and int.from_bytes(data[18:20], 'little') == 183,
                 'Sensor input is not ARM64 ELF: '+name)
@@ -41,7 +51,7 @@ def load(bundle):
     pe = struct.unpack_from('<I', efi, 60)[0]
     if efi[pe:pe+6] != b'PE\0\0\x64\xaa':
         raise ValueError('Sensor EFI must be an ARM64 PE image')
-    for name in (n for n in FILES if n.endswith(".ko")):
+    for name in (n for n in expected if n.endswith(".ko")):
         magic=subprocess.check_output(["modinfo", "-F", "vermagic", str(bundle/name)],text=True)
         require(magic.split()[0] == policy()["kernel_release"], "Sensor module ABI mismatch: "+name)
     return files

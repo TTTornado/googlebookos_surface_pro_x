@@ -1414,7 +1414,7 @@ LivenessReport evaluateLiveness(const IrFrameStats& frame,
     const float satRatio =
         faceCount > 0 ? static_cast<float>(faceSat) / static_cast<float>(faceCount) : 0.0f;
 
-    if (report.faceP95 < 42u || (report.faceP95 - report.faceP05) < 28u) {
+    if (report.faceP95 < 42u || (report.faceP95 - report.faceP05) < 28) {
         report.status = LivenessStatus::REJECT_SCREEN_EMISSION;
         return report;
     }
