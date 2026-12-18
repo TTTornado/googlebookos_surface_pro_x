@@ -3,7 +3,7 @@
 - build_ota_package (auto/delta/full manifest generation, blob deduplication)
 - full_image_ota (initramfs wiring + ARM64 ELF build)
 - spx-ota-boot (Android root bridge daemon: Settings intent claim, online ESP apply, offline staging)
-- spx-ota-stage (initramfs offline applier: manifest + full .img.gz + keep-data + clean-wipe)
+- spx-ota-stage (manifest keep-data and clean installs, rejection of legacy raw images)
 - prepare-image-ssd (allows larger existing partitions for cross-layout OTA)
 - OtaPolicy & bilingual Strings Java verification + APK manifest intent check.
 """
@@ -268,7 +268,7 @@ class OtaSystemTests(unittest.TestCase):
             super_dev.write_bytes(super_v1)
             super_v1_sha = hashlib.sha256(super_v1).hexdigest()
             (etc_dir / 'spx-ota-info').write_text(
-                f'SPX_OTA_VERSION=v1.0\nSPX_OTA_COMMIT=abc123\nSPX_OTA_KERNEL=6.18.60-sq2-android1\nSPX_OTA_BUILD_DISPLAY=v1.0.261119\nSPX_OTA_SUPER_SHA256={super_v1_sha}\n'
+                f'SPX_DATA_POLICY=stock-hsum-ext4-fbe-v2\nSPX_OTA_VERSION=v1.0\nSPX_OTA_COMMIT=abc123\nSPX_OTA_KERNEL=6.18.60-sq2-android1\nSPX_OTA_BUILD_DISPLAY=v1.0.261119\nSPX_OTA_SUPER_SHA256={super_v1_sha}\n'
             )
 
             # Build a delta OTA package (super unchanged)
@@ -290,6 +290,7 @@ class OtaSystemTests(unittest.TestCase):
             wrapper.write_text(
                 '#!/bin/sh\n'
                 f'echo "$*" >> "{android_log}"\n'
+                'case "$*" in "cmd activity get-current-user") echo "$TEST_FOREGROUND"; exit 0;; "cmd user list") echo "UserInfo{0:Owner:$TEST_FLAGS}"; exit 0;; esac\n'
                 'if [ "$1" = "cmd" ] && [ "$2" = "package" ] && [ "$3" = "query-activities" ]; then\n'
                 '  echo "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true"\n'
                 '  echo "com.google.android.gms/.update.SystemUpdateActivity"\n'
@@ -298,11 +299,13 @@ class OtaSystemTests(unittest.TestCase):
             )
             wrapper.chmod(0o755)
 
-            def run_once(req_body=None):
+            def run_once(req_body=None, *, flags="13", foreground="0"):
                 if req_body is not None:
                     (app_files / 'ota-request').write_text(req_body)
                 env = dict(
                     os.environ,
+                    TEST_FOREGROUND=foreground,
+                    TEST_FLAGS=flags,
                     SPX_OTA_BOOT_WAIT='0',
                     SPX_OTA_ONCE='1',
                     SPX_OTA_TEST_USER='0',
@@ -323,7 +326,10 @@ class OtaSystemTests(unittest.TestCase):
                 return (app_files / 'ota-reply').read_text() if (app_files / 'ota-reply').is_file() else ''
 
             # 1) Refresh + verify competing GMS handler disabled while our handler enabled
-            reply = run_once('ota-refresh\nnonce-1\n')
+            for overrides in (dict(flags='11'), dict(foreground='12')):
+                denied = run_once('ota-cancel\nblocked\n', **overrides)
+                self.assertIn('blocked\nERROR\nadmin_only', denied)
+            reply = run_once('ota-refresh\nnonce-1\n', flags='11')
             self.assertTrue(reply.startswith('nonce-1\nOK\n'), reply)
             calls = android_log.read_text()
             self.assertIn('pm enable --user 0 org.surface.advancedcontrol/.SystemUpdateActivity', calls)
@@ -342,11 +348,18 @@ class OtaSystemTests(unittest.TestCase):
             self.assertIn('super_compatible=1', reply)
             self.assertIn('version=v1.1', reply)
 
+            # Unknown/unencrypted DE must not change ESP or arm a pending update.
+            reply = run_once(f'ota-install\nblocked\n{delta_ota["archive_sha256"]}\n0\n')
+            self.assertIn('ERROR\nincompatible_data_policy', reply)
+            self.assertFalse((esp_dir / 'SPX-OTA-PENDING').exists())
+            self.assertEqual((esp_dir / 'EFI/SQ2Nat/initramfs.cpio.gz').read_bytes(), initrd(b'I1'))
+            compatible_data(data_root / 'data')
+            (data_root / 'data/user_de/0/v2').touch()
             # 3) Apply delta OTA online (keep data = 0)
             reply = run_once(f'ota-install\nnonce-3\n{delta_ota["archive_sha256"]}\n0\n')
             self.assertTrue(reply.startswith('nonce-3\nOK\nONLINE_APPLIED'), reply)
-            self.assertEqual((esp_dir / 'EFI/SQ2Nat/initramfs.cpio.gz').read_bytes(), b'I1.1-UPDATED')
-            self.assertEqual((esp_dir / 'EFI/SQ2Res/initramfs.cpio.gz').read_bytes(), b'I1.1-UPDATED')
+            self.assertEqual((esp_dir / 'EFI/SQ2Nat/initramfs.cpio.gz').read_bytes(), initrd(b'I1.1-UPDATED'))
+            self.assertEqual((esp_dir / 'EFI/SQ2Res/initramfs.cpio.gz').read_bytes(), initrd(b'I1.1-UPDATED'))
             self.assertFalse((esp_dir / 'firmware/qcom/obsolete.bin').exists())
             self.assertEqual((esp_dir / 'EFI/BOOT/grub.cfg').read_text(), orig_grub)
             self.assertEqual((esp_dir / 'SPX-USERDATA-GROWN.txt').read_text(), 'grown-marker\n')
@@ -368,21 +381,26 @@ class OtaSystemTests(unittest.TestCase):
             self.assertTrue(reply.startswith('nonce-6\nOK\n'), reply)
             self.assertFalse((esp_dir / 'SPX-OTA-PENDING').exists())
 
-            # 6) Inspect & stage full .img.gz package
-            img_gz = td / 'full.img.gz'
-            img_gz.write_bytes(gzip.compress(img_v1.read_bytes(), compresslevel=1))
-            img_gz_sha = hashlib.sha256(img_gz.read_bytes()).hexdigest()
-            (app_files / 'ota-upload.pkg').write_bytes(img_gz.read_bytes())
-            reply = run_once('ota-inspect\nnonce-7\nota-upload.pkg\n')
-            self.assertTrue(reply.startswith('nonce-7\nOK\n'), reply)
-            self.assertIn('package_kind=full-img-gz', reply)
-            self.assertIn('super_included=1', reply)
-            reply = run_once(f'ota-install\nnonce-8\n{img_gz_sha}\n0\n')
-            self.assertTrue(reply.startswith('nonce-8\nOK\nOFFLINE_STAGED'), reply)
-            self.assertIn('APPLY_SUPER=1', (esp_dir / 'SPX-OTA-PENDING').read_text())
+            # Neither a renamed disk image nor metadata left by an older daemon is eligible.
+            ota_dir = data_root / 'data/spx-ota'
+            raw = img_v1.read_bytes()
+            for kind, body in [('full-img', raw), ('full-img-gz', gzip.compress(raw))]:
+                (app_files / 'ota-upload.pkg').write_bytes(body)
+                reply = run_once('ota-inspect\nnonce-7\nota-upload.pkg\n')
+                self.assertIn('ERROR\nunsupported_package_format', reply)
+                self.assertFalse((ota_dir / 'staged.pkg').exists())
+                sha = hashlib.sha256(body).hexdigest()
+                (ota_dir / 'staged.pkg').write_bytes(body)
+                (ota_dir / 'staged.meta').write_text(f'package_kind={kind}\npackage_sha256={sha}\n')
+                for wipe in (0, 1):
+                    reply = run_once(f'ota-install\nnonce-8\n{sha}\n{wipe}\n')
+                    self.assertIn('ERROR\nunsupported_package_format', reply)
+                    self.assertFalse((esp_dir / 'SPX-OTA-PENDING').exists())
+                    self.assertFalse((ota_dir / 'pending.pkg').exists())
+                    self.assertEqual(super_dev.read_bytes(), super_v1)
 
     def test_ota_stage_offline_full_keep_and_clean_wipe(self):
-        for scenario in ('manifest_full_keep', 'full_img_gz_wipe', 'bad_sha_no_loop'):
+        for scenario in ('manifest_full_keep', 'manifest_full_wipe', 'bad_sha_no_loop'):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as td:
                 td = Path(td)
                 esp_dir = make_esp_tree(td / 'esp', kernel=b'OLD-K', initramfs=b'OLD-I', fw_extra=b'OLD-FW', release='v1.0')
@@ -394,7 +412,7 @@ class OtaSystemTests(unittest.TestCase):
                 (data_dir / 'vendor/sq2-touch-calibration').mkdir(parents=True)
                 (data_dir / 'vendor/sq2-touch-calibration/dev.profile').write_text('CALIB=KEEP\n')
                 (data_dir / '.hidden-dotfile').write_text('secret\n')
-                (data_dir / 'ota').mkdir()
+                (data_dir / 'spx-ota').mkdir()
                 (data_dir / 'system/package_cache/1').mkdir(parents=True)
                 (data_dir / 'system/package_cache/1/SurfaceAdvancedControl-abc123').write_text('stale-pkg-cache\n')
                 (data_dir / 'system/packages.xml').write_text('<packages/>\n')
@@ -427,6 +445,7 @@ class OtaSystemTests(unittest.TestCase):
                     SPX_OTA_TOOL=str(self.host_tool),
                     SPX_OTA_SUPER_DEV=str(super_dev),
                     SPX_OTA_DATA_DIR=str(data_dir),
+                    SPX_OTA_ETC=compatible_data(data_dir),
                     SPX_OTA_META_DIR=str(meta_dir),
                     SPX_OTA_MISC_DEV=str(misc_dev),
                     SPX_OTA_NO_REBOOT='1',
@@ -436,18 +455,26 @@ class OtaSystemTests(unittest.TestCase):
                     ota = ota_pkg.build_ota_package(
                         output_dir=td / 'ota-out', esp_tree=new_esp_tree, image=new_img, mode='full', version='v2.0',
                     )
-                    (data_dir / 'ota/pending.pkg').write_bytes(Path(ota['archive']).read_bytes())
+                    (data_dir / 'spx-ota/pending.pkg').write_bytes(Path(ota['archive']).read_bytes())
                     (esp_dir / 'SPX-OTA-PENDING').write_text(
-                        f'PACKAGE_REL=ota/pending.pkg\nPACKAGE_SHA256={ota["archive_sha256"]}\n'
+                        f'PACKAGE_REL=spx-ota/pending.pkg\nPACKAGE_SHA256={ota["archive_sha256"]}\n'
                         'PACKAGE_KIND=manifest\nAPPLY_SUPER=1\nWIPE_DATA=0\nVERSION=v2.0\n'
                     )
+                    # Conflicting flags must never turn a keep request into a wipe.
+                    pending = (esp_dir / 'SPX-OTA-PENDING').read_text()
+                    (esp_dir / 'SPX-OTA-PENDING').write_text('WIPE_DATA=0\n' + pending)
+                    failed = subprocess.run(['sh', str(ROOT / 'probe/ota/spx-ota-stage')], env=env, capture_output=True)
+                    self.assertNotEqual(failed.returncode, 0)
+                    self.assertIn('ERROR=invalid_wipe_data', (esp_dir / 'SPX-OTA-RESULT.txt').read_text())
+                    self.assertEqual((data_dir / '.hidden-dotfile').read_text(), 'secret\n')
+                    (esp_dir / 'SPX-OTA-PENDING').write_text(pending)
                     p = subprocess.run(['sh', str(ROOT / 'probe/ota/spx-ota-stage')], env=env, text=True, capture_output=True)
                     self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
                     self.assertEqual(super_dev.read_bytes(), new_super)
                     self.assertEqual((esp_dir / 'EFI/SQ2Nat/Image').read_bytes(), b'NEW-K')
                     self.assertEqual((esp_dir / 'EFI/BOOT/grub.cfg').read_text(), orig_grub)
                     self.assertEqual((data_dir / 'vendor/sq2-touch-calibration/dev.profile').read_text(), 'CALIB=KEEP\n')
-                    self.assertFalse((data_dir / 'ota/pending.pkg').exists())
+                    self.assertFalse((data_dir / 'spx-ota/pending.pkg').exists())
                     self.assertTrue((data_dir / 'system/package_cache').is_dir())
                     self.assertEqual(list((data_dir / 'system/package_cache').iterdir()), [])
                     self.assertFalse((data_dir / 'dalvik-cache/arm64/vendor@app@SurfaceAdvancedControl@SurfaceAdvancedControl.apk@classes.dex').exists())
@@ -457,15 +484,24 @@ class OtaSystemTests(unittest.TestCase):
                     self.assertFalse((data_dir / 'dalvik-cache/arm64/system@framework@boot.art').exists())
                     self.assertIn('STATUS=OK', (esp_dir / 'SPX-OTA-RESULT.txt').read_text())
 
-                elif scenario == 'full_img_gz_wipe':
-                    pkg = data_dir / 'ota/pending.pkg'
-                    pkg.write_bytes(gzip.compress(new_img.read_bytes(), compresslevel=1))
+                elif scenario == 'manifest_full_wipe':
+                    pkg = data_dir / 'spx-ota/pending.pkg'
+                    ota = ota_pkg.build_ota_package(
+                        output_dir=td / 'ota-out', esp_tree=new_esp_tree, image=new_img, mode='full', version='v2.0-full')
+                    pkg.write_bytes(Path(ota['archive']).read_bytes())
                     pkg_sha = hashlib.sha256(pkg.read_bytes()).hexdigest()
                     (esp_dir / 'SPX-OTA-PENDING').write_text(
-                        f'PACKAGE_REL=ota/pending.pkg\nPACKAGE_SHA256={pkg_sha}\n'
-                        'PACKAGE_KIND=full-img-gz\nAPPLY_SUPER=1\nWIPE_DATA=1\nVERSION=v2.0-full\n'
+                        f'PACKAGE_REL=spx-ota/pending.pkg\nPACKAGE_SHA256={pkg_sha}\n'
+                        'PACKAGE_KIND=manifest\nAPPLY_SUPER=1\nWIPE_DATA=1\nVERSION=v2.0-full\n'
                     )
-                    env['SPX_OTA_ESP_SRC_DIR'] = str(new_esp_tree)
+                    # Conflicting flags must never turn a keep request into a wipe.
+                    pending = (esp_dir / 'SPX-OTA-PENDING').read_text()
+                    (esp_dir / 'SPX-OTA-PENDING').write_text('WIPE_DATA=0\n' + pending)
+                    failed = subprocess.run(['sh', str(ROOT / 'probe/ota/spx-ota-stage')], env=env, capture_output=True)
+                    self.assertNotEqual(failed.returncode, 0)
+                    self.assertIn('ERROR=invalid_wipe_data', (esp_dir / 'SPX-OTA-RESULT.txt').read_text())
+                    self.assertEqual((data_dir / '.hidden-dotfile').read_text(), 'secret\n')
+                    (esp_dir / 'SPX-OTA-PENDING').write_text(pending)
                     p = subprocess.run(['sh', str(ROOT / 'probe/ota/spx-ota-stage')], env=env, text=True, capture_output=True)
                     self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
                     self.assertEqual(super_dev.read_bytes(), new_super)
@@ -481,9 +517,9 @@ class OtaSystemTests(unittest.TestCase):
                     self.assertIn('WIPE_DATA=1', res)
 
                 else:
-                    (data_dir / 'ota/pending.pkg').write_bytes(b'corrupted')
+                    (data_dir / 'spx-ota/pending.pkg').write_bytes(b'corrupted')
                     (esp_dir / 'SPX-OTA-PENDING').write_text(
-                        f'PACKAGE_REL=ota/pending.pkg\nPACKAGE_SHA256={"a"*64}\n'
+                        f'PACKAGE_REL=spx-ota/pending.pkg\nPACKAGE_SHA256={"a"*64}\n'
                         'PACKAGE_KIND=manifest\nAPPLY_SUPER=0\nWIPE_DATA=1\nVERSION=bad\n'
                     )
                     p = subprocess.run(['sh', str(ROOT / 'probe/ota/spx-ota-stage')], env=env, text=True, capture_output=True)
@@ -996,6 +1032,20 @@ esac
             self.assertIn('/data/user_de/0/org.surface.advancedcontrol/files/ota-state', helper_src)
             self.assertIn('/proc/[0-9]*/root/etc/spx-ota-info', helper_src)
             self.assertIn('EFI/SPX/LTE/*', helper_src)
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                compatible_data(root)
+                manifest = root / 'manifest'
+                manifest.write_text('SCHEMA=2\nDATA_POLICY=stock-hsum-ext4-fbe-v2\n')
+                guard = helper_src[helper_src.index('check_keep_data()'):helper_src.index('is_preserved_esp()')]
+                guard = guard.replace('/etc/spx-ota-info /proc/[0-9]*/root/etc/spx-ota-info', str(root / 'spx-ota-info'))
+                guard = guard.replace('_root="$' + '{_info%/etc/spx-ota-info}"', '_root=""')
+                guard = guard.replace('$_root/bin/spx-ota-tool', str(self.host_tool)).replace(' /data', ' ' + td)
+                for expected in (0, 1):
+                    for arg in ('', str(manifest)):
+                        result = subprocess.run(['sh', '-c', guard + '\ncheck_keep_data ' + arg], capture_output=True)
+                        self.assertEqual(result.returncode, expected, label)
+                    (root / 'user_de/17/v2').unlink(missing_ok=True)
 
     def test_ota_preserves_device_lte_fsg_cache_on_esp(self):
         self.assertTrue(ota_pkg.is_preserved_esp_path('EFI/SPX/LTE/12345678-1234-1234-1234-123456789abc.bin'))
@@ -1005,7 +1055,7 @@ esac
             p = subprocess.run(['sh', '-n'], input=src, text=True, capture_output=True)
             self.assertEqual(p.returncode, 0, f'{rel} sh -n failed: {p.stderr}')
 
-    def test_full_image_zero_tail_truncation_dalvik_refresh_and_nonzero_rejection(self):
+    def test_super_compaction_and_legacy_pending_image_rejection(self):
         with tempfile.TemporaryDirectory() as td:
             td = Path(td)
             mib = 1024 * 1024
@@ -1017,7 +1067,6 @@ esac
             parts = make_synthetic_gpt_image(img_zero_tail, padded_super_4m, esp_raw)
             img_zero_gz = td / 'padded-4m.img.gz'
             img_zero_gz.write_bytes(gzip.compress(img_zero_tail.read_bytes(), compresslevel=1))
-            img_zero_sha = hashlib.sha256(img_zero_gz.read_bytes()).hexdigest()
 
             # 1) spx-ota-tool capabilities & inspect-super-used
             caps = subprocess.check_output([str(self.host_tool), 'capabilities'], text=True).splitlines()
@@ -1049,112 +1098,46 @@ esac
             with tarfile.open(full_ota['archive'], 'r:gz') as tar:
                 self.assertEqual(tar.extractfile('payload/super.img').read(), payload_2m)
 
-            # 3) spx-ota-boot accepts 4 MiB zero-tail full-img-gz on 3 MiB super device
-            data_root = td / 'android-root'
-            app_files = data_root / 'data/user_de/0/org.surface.advancedcontrol/files'
-            app_files.mkdir(parents=True)
-            live_esp = make_esp_tree(td / 'live-esp', kernel=b'K-OLD', initramfs=b'I-OLD', fw_extra=b'FW-OLD', release='v-old')
-            etc_dir = td / 'etc'
-            etc_dir.mkdir()
-            (etc_dir / 'spx-ota-info').write_text('SPX_OTA_VERSION=v-old\nSPX_OTA_SUPER_SHA256=old\n')
-            super_dev = td / 'super-3m.dev'
-            orig_super = b'O' * (3 * mib)
-            super_dev.write_bytes(orig_super)
+            # Reject old pending descriptors before mounting data, writing super/ESP or wiping.
+            esp = make_esp_tree(td / 'live-esp', kernel=b'OLD')
+            data = td / 'userdata'
+            (data / 'spx-ota').mkdir(parents=True)
+            (data / 'keep').write_bytes(b'keep')
+            super_dev = td / 'super.dev'
+            super_dev.write_bytes(b'original')
+            meta = td / 'metadata'
+            meta.mkdir()
+            (meta / 'keys').write_bytes(b'keys')
+            misc = td / 'misc'
+            misc.write_bytes(b'misc')
+            env = dict(os.environ, SPX_OTA_ESP=str(esp), SPX_OTA_RUN=str(td / 'run'),
+                       SPX_OTA_TOOL=str(self.host_tool), SPX_OTA_SUPER_DEV=str(super_dev),
+                       SPX_OTA_DATA_DIR=str(data), SPX_OTA_META_DIR=str(meta),
+                       SPX_OTA_MISC_DEV=str(misc), SPX_OTA_NO_REBOOT='1')
+            for kind, image in [('full-img', img_zero_tail), ('full-img-gz', img_zero_gz)]:
+                for wipe in (0, 1):
+                    body = image.read_bytes()
+                    (data / 'spx-ota/pending.pkg').write_bytes(body)
+                    (esp / 'SPX-OTA-PENDING').write_text(
+                        f'PACKAGE_REL=spx-ota/pending.pkg\nPACKAGE_SHA256={hashlib.sha256(body).hexdigest()}\n'
+                        f'PACKAGE_KIND={kind}\nAPPLY_SUPER=1\nWIPE_DATA={wipe}\n')
+                    result = subprocess.run(['sh', str(ROOT / 'probe/ota/spx-ota-stage')], env=env, capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('ERROR=unsupported_package_kind', (esp / 'SPX-OTA-RESULT.txt').read_text())
+                    self.assertFalse((esp / 'SPX-OTA-PENDING').exists())
+                    self.assertFalse((esp / 'SPX-OTA-INPROGRESS').exists())
+                    self.assertEqual(super_dev.read_bytes(), b'original')
+                    self.assertEqual((esp / 'EFI/SQ2Nat/Image').read_bytes(), b'OLD')
+                    self.assertEqual((data / 'keep').read_bytes(), b'keep')
+                    self.assertEqual((meta / 'keys').read_bytes(), b'keys')
+                    self.assertEqual(misc.read_bytes(), b'misc')
 
-            wrapper = td / 'android-wrap.sh'
-            wrapper.write_text('#!/bin/sh\nexit 0\n')
-            wrapper.chmod(0o755)
-            boot_env = dict(
-                os.environ,
-                SPX_OTA_BOOT_WAIT='0',
-                SPX_OTA_ONCE='1',
-                SPX_OTA_TEST_USER='0',
-                SPX_OTA_ROOT=str(data_root),
-                SPX_OTA_ESP=str(live_esp),
-                SPX_OTA_RUN=str(td / 'boot-run'),
-                SPX_OTA_ETC=str(etc_dir),
-                SPX_OTA_TOOL=str(self.host_tool),
-                SPX_OTA_SUPER_DEV=str(super_dev),
-                SPX_OTA_LOCK_DIR=str(td / 'boot-lock'),
-                SPX_OTA_TMP_REQ=str(td / 'boot-req'),
-                SPX_OTA_ANDROID_WRAPPER=str(wrapper),
-                SPX_OTA_NO_REBOOT='1',
-                SPX_OTA_CLAIM_INTENT='0',
-            )
-            (td / 'boot-run').mkdir()
-            (app_files / 'full.img.gz').write_bytes(img_zero_gz.read_bytes())
-            (app_files / 'ota-request').write_text('ota-inspect\nn-ok\nfull.img.gz\n')
-            p_boot = subprocess.run(['sh', str(ROOT / 'probe/ota/spx-ota-boot')], env=boot_env, text=True, capture_output=True)
-            self.assertEqual(p_boot.returncode, 0, p_boot.stderr)
-            reply_ok = (app_files / 'ota-reply').read_text()
-            self.assertTrue(reply_ok.startswith('n-ok\nOK\n'), reply_ok)
-            self.assertIn(f'super_bytes={2 * mib}\n', reply_ok)
-
-            # 4) spx-ota-stage applies 4 MiB zero-tail full-img-gz to 3 MiB super.dev + clears full dalvik-cache
-            stage_data = td / 'stage-userdata'
-            (stage_data / 'ota').mkdir(parents=True)
-            (stage_data / 'ota/pending.pkg').write_bytes(img_zero_gz.read_bytes())
-            (stage_data / 'user-keep.txt').write_text('KEEP-ME\n')
-            (stage_data / 'dalvik-cache/arm64').mkdir(parents=True)
-            (stage_data / 'dalvik-cache/arm64/system@framework@boot.art').write_text('stale-boot-art\n')
-            (live_esp / 'SPX-OTA-PENDING').write_text(
-                'PACKAGE_REL=ota/pending.pkg\n'
-                f'PACKAGE_SHA256={img_zero_sha}\n'
-                'PACKAGE_KIND=full-img-gz\n'
-                'APPLY_SUPER=1\n'
-                'WIPE_DATA=0\n'
-                'VERSION=v-full\n'
-            )
-            stage_env = dict(
-                os.environ,
-                SPX_OTA_ESP=str(live_esp),
-                SPX_OTA_RUN=str(td / 'stage-run'),
-                SPX_OTA_TOOL=str(self.host_tool),
-                SPX_OTA_SUPER_DEV=str(super_dev),
-                SPX_OTA_DATA_DIR=str(stage_data),
-                SPX_OTA_ESP_SRC_DIR=str(esp_src),
-                SPX_OTA_NO_REBOOT='1',
-            )
-            p_stage = subprocess.run(['sh', str(ROOT / 'probe/ota/spx-ota-stage')], env=stage_env, text=True, capture_output=True)
-            self.assertEqual(p_stage.returncode, 0, p_stage.stderr + p_stage.stdout)
-            self.assertIn('STATUS=OK\n', (live_esp / 'SPX-OTA-RESULT.txt').read_text())
-            self.assertEqual(super_dev.read_bytes(), payload_2m + b'\x00' * mib)
-            self.assertEqual((live_esp / 'EFI/SQ2Nat/initramfs.cpio.gz').read_bytes(), b'I-FULL')
-            self.assertEqual((stage_data / 'user-keep.txt').read_text(), 'KEEP-ME\n')
-            self.assertFalse((stage_data / 'dalvik-cache/arm64/system@framework@boot.art').exists())
-
-            # 5) Non-zero tail past 3 MiB must be rejected read-only without modifying super_dev
+            # Low-level stream extraction must still reject a non-zero tail.
             bad_super_4m = payload_2m + b'\x00' * (mib + 4096) + b'X' + b'\x00' * (mib - 4097)
             img_bad = td / 'bad-4m.img'
             bad_parts = make_synthetic_gpt_image(img_bad, bad_super_4m, esp_raw)
             img_bad_gz = td / 'bad-4m.img.gz'
             img_bad_gz.write_bytes(gzip.compress(img_bad.read_bytes(), compresslevel=1))
-            img_bad_sha = hashlib.sha256(img_bad_gz.read_bytes()).hexdigest()
-
-            (app_files / 'bad.img.gz').write_bytes(img_bad_gz.read_bytes())
-            (app_files / 'ota-request').write_text('ota-inspect\nn-bad\nbad.img.gz\n')
-            p_boot_bad = subprocess.run(['sh', str(ROOT / 'probe/ota/spx-ota-boot')], env=boot_env, text=True, capture_output=True)
-            self.assertEqual(p_boot_bad.returncode, 0, p_boot_bad.stderr)
-            reply_bad = (app_files / 'ota-reply').read_text()
-            self.assertTrue(reply_bad.startswith('n-bad\nERROR\nsuper_partition_too_small'), reply_bad)
-
-            sentinel_super = b'Z' * (3 * mib)
-            super_dev.write_bytes(sentinel_super)
-            (stage_data / 'ota/pending.pkg').write_bytes(img_bad_gz.read_bytes())
-            (live_esp / 'SPX-OTA-PENDING').write_text(
-                'PACKAGE_REL=ota/pending.pkg\n'
-                f'PACKAGE_SHA256={img_bad_sha}\n'
-                'PACKAGE_KIND=full-img-gz\n'
-                'APPLY_SUPER=1\n'
-                'WIPE_DATA=0\n'
-                'VERSION=v-bad\n'
-            )
-            p_stage_bad = subprocess.run(['sh', str(ROOT / 'probe/ota/spx-ota-stage')], env=stage_env, text=True, capture_output=True)
-            self.assertNotEqual(p_stage_bad.returncode, 0)
-            self.assertIn('ERROR=super_partition_too_small\n', (live_esp / 'SPX-OTA-RESULT.txt').read_text())
-            self.assertEqual(super_dev.read_bytes(), sentinel_super)
-
-            # Direct extract-stream also rejects non-zero tail
             p_ext_bad = subprocess.run(
                 f'gzip -dc "{img_bad_gz}" | "{self.host_tool}" extract-stream "{td / "out-bad.bin"}" '
                 f'{bad_parts[0]["offset"]} {bad_parts[0]["bytes"]} - 0 0 {3 * mib}',

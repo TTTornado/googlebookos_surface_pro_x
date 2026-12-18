@@ -1,5 +1,11 @@
 # OTA & ADB One-Click Upgrade Architecture
 
+## Keeping existing data
+
+- Updated tools require a schema 2 archive. Both the installed system and target must declare stock-hsum-ext4-fbe-v2. The helper reads fscrypt policy on every user directory under /data/user_de and requires at least one user, all using v2 with AES-256-XTS/CTS.
+- System update, ADB and offline installation reject .img and .img.gz files even with a wipe request. Legacy single-user systems, missing or conflicting declarations and unreadable policies fail the keep-data check. An incompatible_data_policy error never triggers a wipe. A clean install deletes user data and requires an explicit choice. ADB force flags cannot bypass this check.
+- The updated offline stage rechecks pending packages. Rescue mode skips OTA. Older updaters lack these protections. Avoid old scripts and manually created pending markers.
+
 ## 1. Core Architecture and File Inventory
 
 ### 1.1 On-Device OTA Runtime (initramfs)
@@ -11,13 +17,13 @@
   - `capabilities`, `slice-sha256`, `apply-delta` (`SPXDLT01` 4 KiB block-delta reconstruction), and `assemble-super` (multi-slice readback-verified `super` flashing)
 - `probe/ota/spx-ota-stage`: Early initramfs offline updater running after `prepare-native-ssd` discovers the disk and mounts `/media/esp`, before `sq2-loop-slice` mounts `super` (skipped in Rescue Mode `sq2.rescue=1`):
   - Consumes `/media/esp/SPX-OTA-PENDING` and atomically renames it to `SPX-OTA-INPROGRESS` to prevent reboot loops
-  - Supports incremental/full `manifest` `.tar.gz` (including `SUPER_MODE=delta` per-slice block deltas) and full `.img` / `.img.gz`
-  - Verifies package and source slice SHA-256s, reconstructs slices safely under `/data/ota/super-stage/`, readback-verifies `super`, syncs ESP, refreshes full `dalvik-cache` + `package_cache` when `APPLY_SUPER=1`, and writes `SPX-OTA-RESULT.txt` and `SPX-OTA-LAST.log`
+  - Supports incremental/full `manifest` `.tar.gz` (including `SUPER_MODE=delta` per-slice block deltas)
+  - Verifies package and source slice SHA-256s, reconstructs slices safely under `/data/spx-ota/super-stage/`, readback-verifies `super`, syncs ESP, refreshes full `dalvik-cache` + `package_cache` when `APPLY_SUPER=1`, and writes `SPX-OTA-RESULT.txt` and `SPX-OTA-LAST.log`
   - Supports `WIPE_DATA=0` (default, preserving `userdata` and touch calibration) or `WIPE_DATA=1` (clean install: wipes `userdata`, `metadata`, `misc`)
 - `probe/ota/spx-ota-boot`: Background root OTA bridge daemon after Android boots:
   - Takes over `android.settings.SYSTEM_UPDATE_SETTINGS`, enabling `org.surface.advancedcontrol/.SystemUpdateActivity` and disabling conflicting update pages
   - Handles `ota-refresh` / `ota-inspect` / `ota-install` / `ota-cancel` / `ota-clear-result` / `ota-reboot`
-  - Performs online atomic ESP updates when `manifest` has unchanged `super` and `WIPE_DATA=0`; otherwise stages `/data/ota/pending.pkg` and writes `SPX-OTA-PENDING` for offline update on reboot
+  - Performs online atomic ESP updates when `manifest` has unchanged `super` and `WIPE_DATA=0`; otherwise copies into unencrypted `/data/spx-ota/pending.pkg` (creating a fresh unencrypted inode rather than renaming across fscrypt boundaries, which would leave the source DE key required on cold boot) and writes `SPX-OTA-PENDING` for offline update on reboot, while refreshing unlocked `package_cache` and vendor `dalvik-cache`
 - `scripts/full_image_ota.py`: Cross-compiles `spx-ota-tool`, writes `/bin/spx-ota-{tool,stage,boot}` and `/etc/spx-ota-info` (with current `super` SHA-256), and patches `/init`.
 - `probe/test2/prepare-image-ssd`: Relaxes non-`userdata` partition size checks to `<`, allowing legacy 39-partition layouts to boot the 5-partition generic initramfs after upgrade.
 
@@ -35,11 +41,11 @@
 - Windows PowerShell: `tools/Upgrade-GooglebookViaAdb.ps1` + launcher `tools/Upgrade-GooglebookViaAdb.cmd`
 - Linux POSIX sh: `tools/upgrade-googlebook-via-adb.sh`
 - Capabilities:
-  - Supports `.img.gz` / `.img` / `.tar.gz`, auto-detecting package type and parsing GPT / manifest
+  - Checks the OTA archive and reads its manifest before connecting to the device.
   - Supports keeping data or clean install (`-WipeData` / `--wipe-data`)
   - Checks target device `super` capacity and `/data` free space; rejects ESP-only delta packages on legacy builds lacking `/etc/spx-ota-info`
-  - Reuses already-verified `/data/ota/pending.pkg` on device, skipping duplicate `adb push` on `check-staged-pkg` hit
-  - **Dual-boot-safe GRUB repair (`ensure_grub_boots_sq2nat`)**: Backs up and clears residual `EFI/BOOT/grubenv`; preserves Windows entries intact when `bootmgfw.efi` is present while updating to `/EFI/SQ2Nat/start.efi`; backs up single-OS legacy menus to `EFI/BOOT/grub.cfg.ota-bak` and updates to `/EFI/SQ2Nat/start.efi`.
+  - Reuses already-verified `/data/spx-ota/pending.pkg` on device (copying across fscrypt boundaries into a fresh unencrypted inode), skipping duplicate `adb push` on `check-staged-pkg` hit
+  - **Single-OS GRUB repair (`ensure_grub_boots_sq2nat`)**: Backs up and clears residual `EFI/BOOT/grubenv`, preserves valid single-OS `/EFI/SQ2Nat/start.efi` menus, and backs up & replaces legacy or non-`SQ2Nat` menus to `EFI/BOOT/grub.cfg.ota-bak` with the standard `/EFI/SQ2Nat/start.efi` menu.
 
 ---
 

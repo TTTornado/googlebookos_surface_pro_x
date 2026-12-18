@@ -1,5 +1,11 @@
 # OTA 与 ADB 一键升级系统架构说明
 
+## 保留数据的条件
+
+- 新版工具只接受 schema 2 清单包保留升级。当前系统和目标包都必须声明 stock-hsum-ext4-fbe-v2。工具逐个读取 /data/user_de 下用户目录的 fscrypt 策略，要求至少一个用户，全部使用 v2 和 AES-256-XTS/CTS。
+- 系统更新、ADB 和离线安装均拒绝 .img 与 .img.gz，清盘选项也不能绕过。旧单用户、策略缺失或冲突、无法读取加密信息时拒绝保留升级。incompatible_data_policy 不会触发清盘。全新安装会删除用户数据，必须单独明确选择。ADB 的强制参数不能绕过数据检查。
+- 新版离线阶段会重新核对待安装包。救援模式跳过 OTA。旧版设备端程序无法追溯获得此保护，请勿通过旧脚本或手工写入待安装标记绕过检查。
+
 ## 1. 核心架构与文件清单
 
 ### 1.1 设备端 OTA 运行时（initramfs）
@@ -11,13 +17,13 @@
   - `capabilities`、`slice-sha256`、`apply-delta`（`SPXDLT01` 4 KiB 块增量还原）、`assemble-super`（多切片回读校验刷写 `super`）
 - `probe/ota/spx-ota-stage`：initramfs 早期离线升级器，在 `prepare-native-ssd` 发现磁盘与挂载 `/media/esp` 之后、`sq2-loop-slice` 挂载 `super` 之前执行，救援模式 `sq2.rescue=1` 下自动跳过：
   - 消费 `/media/esp/SPX-OTA-PENDING` 并原子重命名为 `SPX-OTA-INPROGRESS`，防止重启死循环
-  - 支持增量/全量 `manifest` `.tar.gz`（含 `SUPER_MODE=delta` 按切片块增量）与完整 `.img` / `.img.gz`
-  - 校验包体与源切片 SHA-256、在 `/data/ota/super-stage/` 安全重构并回读校验 `super`、同步 ESP、`APPLY_SUPER=1` 时刷新全量 `dalvik-cache` 与 `package_cache`、写入 `SPX-OTA-RESULT.txt` 与 `SPX-OTA-LAST.log`
+  - 支持增量/全量 `manifest` `.tar.gz`（含 `SUPER_MODE=delta` 按切片块增量）
+  - 校验包体与源切片 SHA-256、在 `/data/spx-ota/super-stage/` 安全重构并回读校验 `super`、同步 ESP、`APPLY_SUPER=1` 时刷新全量 `dalvik-cache` 与 `package_cache`、写入 `SPX-OTA-RESULT.txt` 与 `SPX-OTA-LAST.log`
   - 支持 `WIPE_DATA=0`（默认保留 `userdata` 与触控校准）或 `WIPE_DATA=1`（全新安装：清空 `userdata`、`metadata`、`misc`）
 - `probe/ota/spx-ota-boot`：Android 启动后后台 root OTA 桥接守护进程：
   - 接管 `android.settings.SYSTEM_UPDATE_SETTINGS`，启用 `org.surface.advancedcontrol/.SystemUpdateActivity` 并停用冲突更新页
   - 处理 `ota-refresh` / `ota-inspect` / `ota-install` / `ota-cancel` / `ota-clear-result` / `ota-reboot`
-  - `manifest` 且 `super` 未变化且 `WIPE_DATA=0` 时走在线 ESP 原子更新；其余情况暂存 `/data/ota/pending.pkg` 并写入 `SPX-OTA-PENDING` 走重启离线更新
+  - `manifest` 且 `super` 未变化且 `WIPE_DATA=0` 时走在线 ESP 原子更新；其余情况将包复制到未加密目录 `/data/spx-ota/pending.pkg`（避免沿用 `/data/user_de` 等目录的 fscrypt inode 策略导致重启前 `ENOKEY`）并写入 `SPX-OTA-PENDING` 走重启离线更新，同时在解锁态清理 `package_cache` 与 vendor `dalvik-cache`
 - `scripts/full_image_ota.py`：交叉编译 `spx-ota-tool`，写入 `/bin/spx-ota-{tool,stage,boot}`、`/etc/spx-ota-info`（含当前 `super` SHA-256），并 patch `/init`。
 - `probe/test2/prepare-image-ssd`：将非 `userdata` 分区大小校验放宽为 `<`，兼容旧 39 分区布局在升级后引导 5 分区通用 initramfs。
 
@@ -35,11 +41,11 @@
 - Windows PowerShell：`tools/Upgrade-GooglebookViaAdb.ps1` + 启动器 `tools/Upgrade-GooglebookViaAdb.cmd`
 - Linux POSIX sh：`tools/upgrade-googlebook-via-adb.sh`
 - 能力：
-  - 支持 `.img.gz` / `.img` / `.tar.gz`，自动识别包类型并解析 GPT / manifest
+  - 连接设备前验证 OTA 压缩包格式并读取清单。
   - 支持保留数据或全新安装（`-WipeData` / `--wipe-data`）
   - 校验目标设备 `super` 容量与 `/data` 剩余空间；旧版无 `/etc/spx-ota-info` 时拒绝仅含 ESP 的 delta 包
-  - 复用设备端已校验的 `/data/ota/pending.pkg`，命中 `check-staged-pkg` 时跳过重复 `adb push`
-  - **双系统安全的 GRUB 修复（`ensure_grub_boots_sq2nat`）**：备份并清理残留 `EFI/BOOT/grubenv`；检测到含 `bootmgfw.efi` 的 Windows 双系统菜单时完整保留 Windows 入口并补全 `/EFI/SQ2Nat/start.efi`；单系统旧菜单自动备份为 `EFI/BOOT/grub.cfg.ota-bak` 并更新为标准 `/EFI/SQ2Nat/start.efi` 菜单。
+  - 复用设备端已校验的 `/data/spx-ota/pending.pkg`（跨加密策略目录采用复制建新 inode 写入），命中 `check-staged-pkg` 时跳过重复 `adb push`
+  - **单系统 GRUB 修复（`ensure_grub_boots_sq2nat`）**：备份并清理残留 `EFI/BOOT/grubenv`，保留已指向 `/EFI/SQ2Nat/start.efi` 的有效单系统菜单；将旧版或非 `SQ2Nat` 菜单备份为 `EFI/BOOT/grub.cfg.ota-bak` 并替换为标准 `/EFI/SQ2Nat/start.efi` 菜单。
 
 ---
 

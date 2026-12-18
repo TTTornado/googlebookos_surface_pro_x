@@ -155,7 +155,7 @@ if [ "${SPX_OTA_BOOT_WAIT:-1}" != "0" ]; then
     done
 fi
 
-OTA_DATA_DIR="$DATA_ROOT/data/ota"
+OTA_DATA_DIR="$DATA_ROOT/data/spx-ota"
 mkdir -p "$OTA_DATA_DIR"
 chmod 700 "$OTA_DATA_DIR" 2>/dev/null || true
 
@@ -182,6 +182,25 @@ validate_user() {
         *[!0-9]*) return 1 ;;
         *) return 0 ;;
     esac
+}
+
+# These helpers are packaged independently. Keep the identity checks identical.
+is_foreground_user() {
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    _ifu_current="$(android cmd activity get-current-user 2>/dev/null)" || return 1
+    [ "$_ifu_current" = "$1" ]
+}
+
+is_admin_user() {
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    # Require a successful query and exactly one matching UserInfo record.
+    # Check FLAG_ADMIN (0x2) on the hexadecimal 32-bit flags, never the user ID.
+    _iau_users="$(android cmd user list 2>/dev/null)" || return 1
+    _iau_flags="$(printf '%s\n' "$_iau_users" | sed -n "s/^[[:space:]]*UserInfo{$1:[^{}]*:\\([0-9a-fA-F][0-9a-fA-F]*\\)}\\([[:space:]].*\\)\\{0,1\\}$/\\1/p")" || return 1
+    case "$_iau_flags" in
+        ''|*[!0-9a-fA-F]*|?????????*) return 1 ;;
+    esac
+    [ $(( 0x$_iau_flags & 2 )) -ne 0 ]
 }
 
 is_safe_relpath() {
@@ -475,6 +494,20 @@ EOF
     publish_file "$_dir" "ota-state" "$(printf '%s\n' "$_body")"
 }
 
+move_file_safe() {
+    # Only rename within the same directory; rename() out of an fscrypt dir
+    # preserves the source inode's encryption key on the moved file.
+    if [ "${1%/*}" = "${2%/*}" ]; then
+        mv -f "$1" "$2" && return 0
+    fi
+    rm -f "$2.tmp" 2>/dev/null || true
+    cp "$1" "$2.tmp" || { rm -f "$2.tmp" 2>/dev/null || true; return 1; }
+    sync 2>/dev/null || true
+    mv -f "$2.tmp" "$2" || { rm -f "$2.tmp" 2>/dev/null || true; return 1; }
+    rm -f "$1" 2>/dev/null || true
+    return 0
+}
+
 # Staged inspection cache stored under $OTA_DATA_DIR/staged.meta
 STAGED_PKG="$OTA_DATA_DIR/staged.pkg"
 STAGED_META="$OTA_DATA_DIR/staged.meta"
@@ -497,7 +530,7 @@ inspect_staged_package() {
 
     publish_progress "$_dir" "hashing" "20" ""
     rm -f "$STAGED_PKG" "$STAGED_META" 2>/dev/null || true
-    mv -f "$_src" "$STAGED_PKG" || { send_reply "$_dir" "$_nonce" "ERROR" "stage_move_failed"; return 0; }
+    move_file_safe "$_src" "$STAGED_PKG" || { send_reply "$_dir" "$_nonce" "ERROR" "stage_move_failed"; return 0; }
     chmod 600 "$STAGED_PKG" 2>/dev/null || true
 
     _pkg_bytes="$(stat -c '%s' "$STAGED_PKG" 2>/dev/null || echo 0)"
@@ -510,27 +543,14 @@ inspect_staged_package() {
 
     publish_progress "$_dir" "inspecting" "55" ""
     _outer="$("$OTA_TOOL" detect "$STAGED_PKG" 2>/dev/null || echo unknown)"
-    _kind=""
-    case "$_outer" in
-        full-img)
-            _kind="full-img"
-            ;;
-        gzip)
-            _inner="$(gzip -dc "$STAGED_PKG" 2>/dev/null | "$OTA_TOOL" detect - 2>/dev/null || echo unknown)"
-            case "$_inner" in
-                tar) _kind="manifest" ;;
-                full-img) _kind="full-img-gz" ;;
-                *) _kind="unknown" ;;
-            esac
-            ;;
-        *)
-            _kind="unknown"
-            ;;
-    esac
+    _inner=""
+    if [ "$_outer" = gzip ]; then
+        _inner="$(gzip -dc "$STAGED_PKG" 2>/dev/null | "$OTA_TOOL" detect - 2>/dev/null || echo unknown)"
+    fi
 
     _target_super_bytes="$(block_size_bytes "$SUPER_DEV")"
 
-    if [ "$_kind" = "manifest" ]; then
+    if [ "$_inner" = tar ]; then
         _work="$RUN_DIR/spx-ota-inspect"
         rm -rf "$_work"
         mkdir -p "$_work"
@@ -540,7 +560,7 @@ inspect_staged_package() {
             return 0
         fi
         _schema="$(read_kv_file "$_work/ota-manifest.kv" "SCHEMA")"
-        if [ "$_schema" != "1" ]; then
+        if [ "$_schema" != "2" ] && [ "$_schema" != "1" ]; then
             rm -rf "$_work" "$STAGED_PKG"
             send_reply "$_dir" "$_nonce" "ERROR" "unsupported_manifest_schema"
             return 0
@@ -654,73 +674,28 @@ EOF
         return 0
     fi
 
-    if [ "$_kind" = "full-img" ] || [ "$_kind" = "full-img-gz" ]; then
-        if [ "$_kind" = "full-img-gz" ]; then
-            _gpt="$(gzip -dc "$STAGED_PKG" 2>/dev/null | "$OTA_TOOL" inspect-gpt - 2>/dev/null || true)"
-        else
-            _gpt="$("$OTA_TOOL" inspect-gpt "$STAGED_PKG" 2>/dev/null || true)"
-        fi
-        _super_off="$(printf '%s\n' "$_gpt" | awk -F '\t' '$1=="super" {print $2; exit}')"
-        _super_sz="$(printf '%s\n' "$_gpt" | awk -F '\t' '$1=="super" {print $3; exit}')"
-        _esp_sz="$(printf '%s\n' "$_gpt" | awk -F '\t' '$1=="SQ2PROBE" {print $3; exit}')"
-        if [ -z "$_super_off" ] || [ -z "$_super_sz" ] || [ -z "$_esp_sz" ]; then
-            rm -f "$STAGED_PKG"
-            send_reply "$_dir" "$_nonce" "ERROR" "invalid_full_image_gpt"
-            return 0
-        fi
-        if [ "$_target_super_bytes" -gt 0 ]; then
-            _super_fits="$(awk -v t="$_target_super_bytes" -v n="$_super_sz" 'BEGIN { print (t >= n) ? 1 : 0 }')"
-            if [ "$_super_fits" != "1" ]; then
-                if "$OTA_TOOL" capabilities 2>/dev/null | grep -qx 'inspect-super-used' &&
-                   "$OTA_TOOL" capabilities 2>/dev/null | grep -qx 'extract-stream-zero-tail'; then
-                    publish_progress "$_dir" "inspecting" "75" "verifying_super_tail"
-                    if [ "$_kind" = "full-img-gz" ]; then
-                        _used_out="$(gzip -dc "$STAGED_PKG" 2>/dev/null | "$OTA_TOOL" inspect-super-used - "$_super_off" "$_super_sz" 2>/dev/null || true)"
-                    else
-                        _used_out="$("$OTA_TOOL" inspect-super-used "$STAGED_PKG" "$_super_off" "$_super_sz" 2>/dev/null || true)"
-                    fi
-                    _super_nz_end="$(printf '%s\n' "$_used_out" | sed -n 's/^SUPER_NONZERO_END=//p' | head -n 1)"
-                    _super_used="$(printf '%s\n' "$_used_out" | sed -n 's/^SUPER_USED_BYTES=//p' | head -n 1)"
-                    if [ -n "$_super_nz_end" ] && [ -n "$_super_used" ] &&
-                       [ "$(awk -v t="$_target_super_bytes" -v nz="$_super_nz_end" 'BEGIN { print (t >= nz) ? 1 : 0 }')" = "1" ]; then
-                        _super_sz="$_super_used"
-                    else
-                        rm -f "$STAGED_PKG"
-                        send_reply "$_dir" "$_nonce" "ERROR" "super_partition_too_small"
-                        return 0
-                    fi
-                else
-                    rm -f "$STAGED_PKG"
-                    send_reply "$_dir" "$_nonce" "ERROR" "super_partition_too_small"
-                    return 0
-                fi
-            fi
-        fi
-        _meta="$(cat <<EOF
-package_kind=$_kind
-package_sha256=$_pkg_sha
-package_bytes=$_pkg_bytes
-version=full-image
-kernel_release=
-build_commit=
-super_included=1
-super_sha256=
-super_bytes=$_super_sz
-super_compatible=1
-esp_mode=full
-esp_bytes=$_esp_sz
-file_count=0
-EOF
-)"
-        printf '%s\n' "$_meta" > "$STAGED_META"
-        chmod 600 "$STAGED_META" 2>/dev/null || true
-        publish_progress "$_dir" "ready" "100" ""
-        send_reply "$_dir" "$_nonce" "OK" "$_meta"
-        return 0
-    fi
-
     rm -f "$STAGED_PKG"
     send_reply "$_dir" "$_nonce" "ERROR" "unsupported_package_format"
+}
+
+refresh_unlocked_package_caches() {
+    _ru_root="$DATA_ROOT/data"
+    [ -d "$_ru_root" ] && [ ! -L "$_ru_root" ] || return 0
+    _ru_pcache="$_ru_root/system/package_cache"
+    if [ -d "$_ru_pcache" ] && [ ! -L "$_ru_pcache" ]; then
+        find "$_ru_pcache" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+    fi
+    for _ru_dc in "$_ru_root/dalvik-cache" "$_ru_root/misc/apexdata/com.android.art/dalvik-cache"; do
+        [ -d "$_ru_dc" ] && [ ! -L "$_ru_dc" ] || continue
+        for _ru_isa in "$_ru_dc"/*; do
+            [ -d "$_ru_isa" ] && [ ! -L "$_ru_isa" ] || continue
+            for _ru_f in "$_ru_isa"/vendor@app@* "$_ru_isa"/vendor@overlay@*; do
+                [ -e "$_ru_f" ] || [ -L "$_ru_f" ] || continue
+                rm -rf "$_ru_f" 2>/dev/null || true
+            done
+        done
+    done
+    sync 2>/dev/null || true
 }
 
 apply_online_manifest_esp() {
@@ -794,6 +769,7 @@ apply_online_manifest_esp() {
     done < "$_stage_dir/meta/ota-files.tsv"
 
     ensure_grub_boots_sq2nat "$ESP_DIR" "$_stage_dir/esp/payload/esp/EFI/BOOT/grub.cfg"
+    refresh_unlocked_package_caches
 
     rm -rf "$_stage_dir" "$STAGED_PKG" "$STAGED_META" 2>/dev/null || true
     _res_tmp="$ESP_DIR/SPX-OTA-RESULT.txt.tmp"
@@ -832,18 +808,36 @@ install_staged_package() {
         return 0
     fi
     _kind="$(read_kv_file "$STAGED_META" "package_kind")"
+    if [ "$_kind" != manifest ]; then
+        send_reply "$_dir" "$_nonce" "ERROR" "unsupported_package_format"
+        return 0
+    fi
     _super_inc="$(read_kv_file "$STAGED_META" "super_included")"
     _super_mode="$(read_kv_file "$STAGED_META" "super_mode")"
     _ver="$(read_kv_file "$STAGED_META" "version")"
     _super_compat="$(read_kv_file "$STAGED_META" "super_compatible")"
 
-    if [ "$_kind" = "manifest" ] && [ "$_super_compat" = "0" ] && { [ "$_super_inc" = "0" ] || [ "$_super_mode" = "delta" ]; }; then
+    if [ "$_super_compat" = "0" ] && { [ "$_super_inc" = "0" ] || [ "$_super_mode" = "delta" ]; }; then
         send_reply "$_dir" "$_nonce" "ERROR" "super_baseline_mismatch"
         return 0
     fi
 
+    # Re-read the actual package, including packages staged by an older daemon.
+    if [ "$_wipe" = "0" ]; then
+        _check="$RUN_DIR/spx-ota-inspect"
+        rm -rf "$_check"
+        if ! mkdir -p "$_check" ||
+           ! tar -xzf "$STAGED_PKG" -C "$_check" ota-manifest.kv 2>/dev/null ||
+           ! "$OTA_TOOL" check-data "$ETC_DIR/spx-ota-info" "$_check/ota-manifest.kv" "$DATA_ROOT/data"; then
+            rm -rf "$_check"
+            send_reply "$_dir" "$_nonce" "ERROR" "incompatible_data_policy"
+            return 0
+        fi
+        rm -rf "$_check"
+    fi
+
     # Fast online path: ESP-only manifest update + keep user data.
-    if [ "$_kind" = "manifest" ] && [ "$_super_inc" = "0" ] && [ "$_wipe" = "0" ]; then
+    if [ "$_super_inc" = "0" ] && [ "$_wipe" = "0" ]; then
         if apply_online_manifest_esp "$_dir" "$_ver"; then
             publish_state "$_dir" || true
             send_reply "$_dir" "$_nonce" "OK" "ONLINE_APPLIED"
@@ -855,23 +849,23 @@ install_staged_package() {
         return 0
     fi
 
-    # Offline initramfs path: super update, full disk image, or clean install (wipe_data=1).
+    # Offline initramfs path: super update or clean install (wipe_data=1).
     publish_progress "$_dir" "staging_offline" "75" ""
     _pending_pkg="$OTA_DATA_DIR/pending.pkg"
-    mv -f "$STAGED_PKG" "$_pending_pkg" || { send_reply "$_dir" "$_nonce" "ERROR" "pending_move_failed"; return 0; }
+    move_file_safe "$STAGED_PKG" "$_pending_pkg" || { send_reply "$_dir" "$_nonce" "ERROR" "pending_move_failed"; return 0; }
     chmod 600 "$_pending_pkg" 2>/dev/null || true
     rm -f "$STAGED_META" 2>/dev/null || true
 
     _apply_super="$_super_inc"
-    if [ "$_kind" = "full-img" ] || [ "$_kind" = "full-img-gz" ]; then
-        _apply_super=1
-    fi
 
     ensure_grub_boots_sq2nat "$ESP_DIR" ""
+    if [ "$_wipe" = "0" ]; then
+        refresh_unlocked_package_caches
+    fi
 
     _ptmp="$ESP_DIR/SPX-OTA-PENDING.tmp"
     {
-        printf 'PACKAGE_REL=ota/pending.pkg\n'
+        printf 'PACKAGE_REL=spx-ota/pending.pkg\n'
         printf 'PACKAGE_SHA256=%s\n' "$_expected_sha"
         printf 'PACKAGE_KIND=%s\n' "$_kind"
         printf 'APPLY_SUPER=%s\n' "$_apply_super"
@@ -905,6 +899,12 @@ handle_request() {
         rm -f "$TMP_REQ"
         return 0
     fi
+    if [ "$_cmd" != "ota-refresh" ] &&
+        { ! is_admin_user "$CURRENT_USER" || ! is_foreground_user "$CURRENT_USER"; }; then
+        send_reply "$_dir" "$_nonce" "ERROR" "admin_only"
+        rm -f "$TMP_REQ"
+        return 0
+    fi
 
     case "$_cmd" in
         ota-refresh)
@@ -921,8 +921,8 @@ handle_request() {
             install_staged_package "$_dir" "$_nonce" "$_sha" "$_wipe"
             ;;
         ota-cancel)
-            rm -f "$ESP_DIR/SPX-OTA-PENDING" "$OTA_DATA_DIR/pending.pkg" "$STAGED_PKG" "$STAGED_META" 2>/dev/null || true
-            rm -rf "$OTA_DATA_DIR/stage" 2>/dev/null || true
+            rm -f "$ESP_DIR/SPX-OTA-PENDING" "$OTA_DATA_DIR/pending.pkg" "$DATA_ROOT/data/ota/pending.pkg" "$STAGED_PKG" "$STAGED_META" 2>/dev/null || true
+            rm -rf "$OTA_DATA_DIR/stage" "$DATA_ROOT/data/ota/stage" 2>/dev/null || true
             sync 2>/dev/null || true
             publish_state "$_dir" || true
             send_reply "$_dir" "$_nonce" "OK"
@@ -969,6 +969,12 @@ handle_disk_request() {
     _hdr_cmd="$(sed -n '1p' "$TMP_REQ" | tr -d '\r')"
     _hdr_nonce="$(sed -n '2p' "$TMP_REQ" | tr -d '\r')"
     if ! validate_nonce "$_hdr_nonce"; then
+        rm -f "$TMP_REQ"
+        return 0
+    fi
+    if [ "$_hdr_cmd" != "disk-refresh" ] &&
+        { ! is_admin_user "$CURRENT_USER" || ! is_foreground_user "$CURRENT_USER"; }; then
+        send_disk_reply "$_hdr_dir" "$_hdr_nonce" "ERROR" "admin_only"
         rm -f "$TMP_REQ"
         return 0
     fi

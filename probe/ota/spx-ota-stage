@@ -21,7 +21,6 @@ LOG_FILE="$ESP_DIR/SPX-OTA-LAST.log"
 NO_REBOOT="${SPX_OTA_NO_REBOOT:-0}"
 DATA_DIR_OVERRIDE="${SPX_OTA_DATA_DIR:-}"
 META_DIR_OVERRIDE="${SPX_OTA_META_DIR:-}"
-ESP_SRC_OVERRIDE="${SPX_OTA_ESP_SRC_DIR:-}"
 
 refresh_android_package_caches() {
     _root="$1"
@@ -200,22 +199,18 @@ write_result() {
     sync 2>/dev/null || true
 }
 
+SUPER_STAGE_STARTED=0
 DATA_MOUNTED=0
-ESP_SRC_MOUNTED=0
 DATA_ROOT=""
 cleanup() {
-    if [ -n "$DATA_ROOT" ] && [ -d "$DATA_ROOT/ota/super-stage" ]; then
-        rm -rf "$DATA_ROOT/ota/super-stage" 2>/dev/null || true
-    fi
-    if [ "$ESP_SRC_MOUNTED" = 1 ]; then
-        umount "$RUN_DIR/esp-src" 2>/dev/null || true
-        ESP_SRC_MOUNTED=0
+    if [ "$SUPER_STAGE_STARTED" = 1 ]; then
+        rm -rf "$DATA_ROOT/spx-ota/super-stage" "$DATA_ROOT/ota/super-stage" 2>/dev/null || true
     fi
     if [ "$DATA_MOUNTED" = 1 ]; then
         umount "$RUN_DIR/data" 2>/dev/null || true
         DATA_MOUNTED=0
     fi
-    rm -rf "$RUN_DIR/work" "$RUN_DIR/esp-stage" "$RUN_DIR/esp.fat" 2>/dev/null || true
+    rm -rf "$RUN_DIR/work" "$RUN_DIR/esp-stage" 2>/dev/null || true
 }
 trap cleanup EXIT
 
@@ -234,16 +229,22 @@ PACKAGE_SHA256=""
 PACKAGE_KIND=""
 APPLY_SUPER="0"
 WIPE_DATA="0"
+wipe_seen=0
 VERSION=""
 
-while IFS='=' read -r _k _v; do
-    _v="$(printf '%s' "$_v" | tr -d '\r')"
+_cr="$(printf '\r')"
+while IFS= read -r _line || [ -n "$_line" ]; do
+    _line="${_line%"$_cr"}"
+    _k="${_line%%=*}"
+    _v="${_line#*=}"
     case "$_k" in
         PACKAGE_REL) PACKAGE_REL="$_v" ;;
         PACKAGE_SHA256) PACKAGE_SHA256="$_v" ;;
         PACKAGE_KIND) PACKAGE_KIND="$_v" ;;
         APPLY_SUPER) APPLY_SUPER="$_v" ;;
-        WIPE_DATA) WIPE_DATA="$_v" ;;
+        WIPE_DATA)
+            wipe_seen=$((wipe_seen + 1))
+            WIPE_DATA="$_v" ;;
         VERSION) VERSION="$_v" ;;
     esac
 done < "$PENDING_FILE"
@@ -257,11 +258,9 @@ log "Starting offline OTA: kind=$PACKAGE_KIND version=$VERSION apply_super=$APPL
 [ -x "$OTA_TOOL" ] || fail_ota "missing_ota_tool"
 is_safe_relpath "$PACKAGE_REL" || fail_ota "invalid_package_path"
 is_hex64 "$PACKAGE_SHA256" || fail_ota "invalid_package_sha256"
-case "$PACKAGE_KIND" in
-    manifest|full-img|full-img-gz) ;;
-    *) fail_ota "unsupported_package_kind" ;;
-esac
+[ "$PACKAGE_KIND" = manifest ] || fail_ota "unsupported_package_kind"
 case "$APPLY_SUPER" in 0|1) ;; *) fail_ota "invalid_apply_super" ;; esac
+[ "$wipe_seen" -le 1 ] || fail_ota "invalid_wipe_data"
 case "$WIPE_DATA" in 0|1) ;; *) fail_ota "invalid_wipe_data" ;; esac
 
 if [ -n "$DATA_DIR_OVERRIDE" ]; then
@@ -413,9 +412,10 @@ apply_super_delta_manifest() {
 
     [ "$_slice_count" -gt 0 ] || fail_ota "empty_super_delta_tsv"
 
-    _stage_dir="$DATA_ROOT/ota/super-stage"
+    SUPER_STAGE_STARTED=1
+    _stage_dir="$DATA_ROOT/spx-ota/super-stage"
     _pkg_dir="$_stage_dir/pkg"
-    rm -rf "$_stage_dir" 2>/dev/null || true
+    rm -rf "$_stage_dir" "$DATA_ROOT/ota/super-stage" 2>/dev/null || true
     mkdir -p "$_pkg_dir" || fail_ota "super_stage_mkdir_failed"
 
     log "Phase B: Extracting super-delta and ESP payloads in single pass..."
@@ -455,12 +455,18 @@ apply_super_delta_manifest() {
 }
 
 apply_manifest_package() {
+    rm -rf "$RUN_DIR/work/meta" || fail_ota "manifest_cleanup_failed"
     mkdir -p "$RUN_DIR/work/meta" "$RUN_DIR/esp-stage"
     ESP_STAGE_DIR="$RUN_DIR/esp-stage"
     log "Extracting OTA manifest..."
     extract_manifest_member_fast "$RUN_DIR/work/meta" ota-manifest.kv ota-files.tsv || fail_ota "manifest_extract_failed"
     [ -f "$RUN_DIR/work/meta/ota-manifest.kv" ] || fail_ota "manifest_kv_missing"
     [ -f "$RUN_DIR/work/meta/ota-files.tsv" ] || fail_ota "manifest_files_missing"
+
+    if [ "$WIPE_DATA" = 0 ]; then
+        "$OTA_TOOL" check-data "${SPX_OTA_ETC:-/etc}/spx-ota-info" "$RUN_DIR/work/meta/ota-manifest.kv" "$DATA_ROOT" ||
+            fail_ota "incompatible_data_policy"
+    fi
 
     M_SUPER_INCLUDED="0"
     M_SUPER_MODE=""
@@ -545,111 +551,12 @@ apply_manifest_package() {
         esac
     done < "$RUN_DIR/work/meta/ota-files.tsv"
     ensure_grub_boots_sq2nat "$ESP_DIR" "$ESP_STAGE_DIR/payload/esp/EFI/BOOT/grub.cfg"
-    rm -rf "$DATA_ROOT/ota/super-stage" 2>/dev/null || true
     sync 2>/dev/null || true
+    if [ "$SUPER_STAGE_STARTED" = 1 ]; then
+        rm -rf "$DATA_ROOT/spx-ota/super-stage" "$DATA_ROOT/ota/super-stage" 2>/dev/null || true
+        SUPER_STAGE_STARTED=0
+    fi
     log "Manifest OTA files applied cleanly."
-}
-
-sync_esp_tree_from_dir() {
-    _src_root="$1"
-    [ -f "$_src_root/SPX-IMAGE.txt" ] || fail_ota "esp_missing_marker"
-    grep -qx 'SPX_IMAGE_FORMAT=1' "$_src_root/SPX-IMAGE.txt" 2>/dev/null || fail_ota "esp_invalid_marker"
-    [ -f "$_src_root/EFI/SQ2Nat/Image" ] || fail_ota "esp_missing_kernel"
-    [ -f "$_src_root/EFI/SQ2Nat/initramfs.cpio.gz" ] || fail_ota "esp_missing_initramfs"
-
-    log "Syncing full ESP payload (preserving grub.cfg and device state)..."
-    # Walk all regular files in source ESP tree.
-    (
-        cd "$_src_root"
-        find . -type f | sed 's|^\./||' | sort
-    ) > "$RUN_DIR/esp-filelist.txt"
-
-    while IFS= read -r _rel; do
-        [ -n "$_rel" ] || continue
-        if is_preserved_esp_path "$_rel"; then
-            continue
-        fi
-        _src_sha="$("$OTA_TOOL" sha256 "$_src_root/$_rel" 2>>"$LOG_FILE")" || fail_ota "esp_src_hash_failed"
-        copy_esp_file_atomic "$_src_root/$_rel" "$_rel" "$_src_sha"
-    done < "$RUN_DIR/esp-filelist.txt"
-    ensure_grub_boots_sq2nat "$ESP_DIR" "$_src_root/EFI/BOOT/grub.cfg"
-    sync 2>/dev/null || true
-    log "Full ESP tree synced cleanly."
-}
-
-apply_full_image_package() {
-    log "Inspecting full image GPT..."
-    if [ "$PACKAGE_KIND" = "full-img-gz" ]; then
-        _gpt="$(gzip -dc "$PKG_PATH" 2>>"$LOG_FILE" | "$OTA_TOOL" inspect-gpt - 2>>"$LOG_FILE")" || fail_ota "gpt_inspect_failed"
-    else
-        _gpt="$("$OTA_TOOL" inspect-gpt "$PKG_PATH" 2>>"$LOG_FILE")" || fail_ota "gpt_inspect_failed"
-    fi
-
-    _super_off=""
-    _super_len=""
-    _esp_off=""
-    _esp_len=""
-    while IFS='	' read -r _name _off _len _first _last; do
-        case "$_name" in
-            super) _super_off="$_off"; _super_len="$_len" ;;
-            SQ2PROBE) _esp_off="$_off"; _esp_len="$_len" ;;
-        esac
-    done <<EOF
-$_gpt
-EOF
-
-    [ -n "$_super_off" ] && [ -n "$_super_len" ] || fail_ota "image_missing_super"
-    [ -n "$_esp_off" ] && [ -n "$_esp_len" ] || fail_ota "image_missing_sq2probe"
-
-    _target_super_bytes="$(block_size_bytes "$SUPER_DEV")" || fail_ota "super_size_read_failed"
-    _super_write_len="$_super_len"
-    _super_fits="$(awk -v t="$_target_super_bytes" -v n="$_super_len" 'BEGIN { print (t >= n) ? 1 : 0 }')"
-    if [ "$_super_fits" != "1" ]; then
-        "$OTA_TOOL" capabilities 2>/dev/null | grep -qx 'inspect-super-used' || fail_ota "super_partition_too_small"
-        "$OTA_TOOL" capabilities 2>/dev/null | grep -qx 'extract-stream-zero-tail' || fail_ota "super_partition_too_small"
-        log "Image GPT super ($_super_len B) exceeds target super ($_target_super_bytes B); verifying zero-padded tail read-only..."
-        if [ "$PACKAGE_KIND" = "full-img-gz" ]; then
-            _used_out="$(gzip -dc "$PKG_PATH" 2>>"$LOG_FILE" | "$OTA_TOOL" inspect-super-used - "$_super_off" "$_super_len" 2>>"$LOG_FILE")" || fail_ota "super_used_inspect_failed"
-        else
-            _used_out="$("$OTA_TOOL" inspect-super-used "$PKG_PATH" "$_super_off" "$_super_len" 2>>"$LOG_FILE")" || fail_ota "super_used_inspect_failed"
-        fi
-        _super_nz_end="$(printf '%s\n' "$_used_out" | sed -n 's/^SUPER_NONZERO_END=//p' | head -n 1)"
-        _super_used="$(printf '%s\n' "$_used_out" | sed -n 's/^SUPER_USED_BYTES=//p' | head -n 1)"
-        is_uint "$_super_nz_end" && is_uint "$_super_used" || fail_ota "super_used_inspect_failed"
-        _used_fits="$(awk -v t="$_target_super_bytes" -v nz="$_super_nz_end" 'BEGIN { print (t >= nz && t > 0) ? 1 : 0 }')"
-        [ "$_used_fits" = "1" ] || fail_ota "super_partition_too_small"
-        _super_write_len="$_target_super_bytes"
-        log "Verified super payload fits target (nonzero_end=${_super_nz_end}B used=${_super_used}B <= target=${_target_super_bytes}B); writing ${_super_write_len}B and verifying zero tail..."
-    fi
-
-    _esp_fat="$RUN_DIR/esp.fat"
-    log "Streaming full image: super($_super_write_len/$_super_len bytes) + SQ2PROBE($_esp_len bytes)..."
-    if [ "$PACKAGE_KIND" = "full-img-gz" ]; then
-        if [ "$_super_write_len" != "$_super_len" ]; then
-            _stream_out="$(gzip -dc "$PKG_PATH" 2>>"$LOG_FILE" | "$OTA_TOOL" extract-stream "$SUPER_DEV" "$_super_off" "$_super_len" "$_esp_fat" "$_esp_off" "$_esp_len" "$_super_write_len" 2>>"$LOG_FILE")" || fail_ota "full_image_stream_failed"
-        else
-            _stream_out="$(gzip -dc "$PKG_PATH" 2>>"$LOG_FILE" | "$OTA_TOOL" extract-stream "$SUPER_DEV" "$_super_off" "$_super_len" "$_esp_fat" "$_esp_off" "$_esp_len" 2>>"$LOG_FILE")" || fail_ota "full_image_stream_failed"
-        fi
-    else
-        if [ "$_super_write_len" != "$_super_len" ]; then
-            _stream_out="$("$OTA_TOOL" extract-stream "$SUPER_DEV" "$_super_off" "$_super_len" "$_esp_fat" "$_esp_off" "$_esp_len" "$_super_write_len" < "$PKG_PATH" 2>>"$LOG_FILE")" || fail_ota "full_image_stream_failed"
-        else
-            _stream_out="$("$OTA_TOOL" extract-stream "$SUPER_DEV" "$_super_off" "$_super_len" "$_esp_fat" "$_esp_off" "$_esp_len" < "$PKG_PATH" 2>>"$LOG_FILE")" || fail_ota "full_image_stream_failed"
-        fi
-    fi
-    log "Stream extraction finished: $(printf '%s' "$_stream_out" | tr '\n' ' ')"
-
-    if [ -n "$ESP_SRC_OVERRIDE" ]; then
-        sync_esp_tree_from_dir "$ESP_SRC_OVERRIDE"
-    else
-        mkdir -p "$RUN_DIR/esp-src"
-        mount -t vfat -o ro,loop "$_esp_fat" "$RUN_DIR/esp-src" || fail_ota "mount_extracted_esp_failed"
-        ESP_SRC_MOUNTED=1
-        sync_esp_tree_from_dir "$RUN_DIR/esp-src"
-        umount "$RUN_DIR/esp-src" || true
-        ESP_SRC_MOUNTED=0
-    fi
-    rm -f "$_esp_fat" 2>/dev/null || true
 }
 
 wipe_ext4_mount() {
@@ -703,26 +610,19 @@ perform_clean_wipe() {
     log "Clean install data wipe complete."
 }
 
-case "$PACKAGE_KIND" in
-    manifest)
-        apply_manifest_package
-        ;;
-    full-img|full-img-gz)
-        apply_full_image_package
-        ;;
-esac
+apply_manifest_package
 
 if [ "$WIPE_DATA" = "1" ]; then
     perform_clean_wipe
 else
-    # Clean up staged OTA package under ota/ to reclaim user storage.
+    # Clean up staged OTA package under spx-ota/ (or legacy ota/) to reclaim user storage.
     case "$PACKAGE_REL" in
-        ota/*)
+        spx-ota/*|ota/*)
             rm -f "$PKG_PATH" 2>/dev/null || true
             ;;
     esac
     _full_dalvik="0"
-    if [ "$APPLY_SUPER" = "1" ] || [ "${M_SUPER_INCLUDED:-0}" = "1" ] || [ "${M_SUPER_MODE:-}" = "delta" ] || [ "$PACKAGE_KIND" = "full-img" ] || [ "$PACKAGE_KIND" = "full-img-gz" ]; then
+    if [ "$APPLY_SUPER" = "1" ] || [ "${M_SUPER_INCLUDED:-0}" = "1" ] || [ "${M_SUPER_MODE:-}" = "delta" ]; then
         _full_dalvik="1"
     fi
     if [ "$_full_dalvik" = "1" ]; then
