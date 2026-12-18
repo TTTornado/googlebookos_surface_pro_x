@@ -12,7 +12,7 @@
 | TCB | `195997cf…`, matches pinned TCB | Reuse pinned input |
 | MPSS / CDSP | `9ec7b6c6…` / `2a276b79…` match Linux pins | Reuse pinned blobs |
 | ADSP | Windows `09c06fe8…` spans 28MiB vs 26MiB DT carveout | Retain fitting Linux `2703ceb6…` blob |
-| Video | Windows `891997ec…` differs from Linux `4e93d345…` | Keep Linux42 firmware and no-TZ runtime |
+| Video | Microsoft 00079 and Linux 00042 differ, both span 5 MiB | [Build matching components](DEPENDENCIES.md#prepare-venus). Keep 00042 as baseline pending 00079 device tests |
 | Firmware version | SQ1 UEFI `4.234.140` | Recorded for reference |
 
 The original SQ2 DT is unchanged. The SQ1 derived candidate modifies only the model label and frequency policy: removes GPU700 and the two >3GHz CPU OPPs, using GPU661/RPMh416 and big CPU max 2995.2MHz. Reserved memory, firmware names, SMMU/interrupt/topology data, and thermal trips remain identical.

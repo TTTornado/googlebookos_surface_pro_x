@@ -12,7 +12,7 @@
 | TCB | `195997cf…`，与固定 TCB 一致 | 复用固定输入 |
 | MPSS / CDSP | `9ec7b6c6…` / `2a276b79…` 与 Linux 固定版本一致 | 复用固定二进制 |
 | ADSP | Windows `09c06fe8…` 跨度 28MiB，DT 预留区 26MiB | 保留适配的 Linux `2703ceb6…` 二进制 |
-| 视频 | Windows `891997ec…` 不同于 Linux `4e93d345…` | 保留 Linux42 固件与 no-TZ 运行时 |
+| 视频 | 微软 00079 与 Linux 00042 哈希不同，均占 5 MiB | [按版本配套构建](DEPENDENCIES.zh-CN.md#prepare-venus)，保留 00042 为基线，00079 待实机验收 |
 | 固件版本 | SQ1 UEFI `4.234.140` | 仅作版本记录 |
 
 原 SQ2 DT 保持不变。SQ1 衍生候选仅修改机型标签与频率策略：移除 GPU700 和两个 >3GHz CPU OPP，改用 GPU661/RPMh416 与大核最高 2995.2MHz；保留内存、固件名称、SMMU/中断/拓扑及温控 trip 均保持一致。

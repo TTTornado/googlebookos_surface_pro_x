@@ -191,6 +191,15 @@ class SpxGpuBwDtbTests(unittest.TestCase):
             return base.replace("    };\n    unrelated {", gmu + "\n    unrelated {", 1)
 
         sq2_cur = gpu_bw_dt.prepare(compile_dts(full_fixture(SQ2_OPPS)))
+        generated, changes = fim.sq1_dtb(sq2_cur)
+        gpu = changes[fim.DEVICES[0]]
+        self.assertEqual(gpu['after'][-1], {'hz': 661000000, 'level': 416})
+        self.assertEqual(gpu['before'][-1], {'hz': 700000000, 'level': 432})
+        gmu = changes[fim.DEVICES[1]]
+        self.assertEqual(gmu['before'], gmu['after'])
+        self.assertNotEqual(generated, sq2_cur)
+        with self.assertRaisesRegex(ValueError, 'Unknown SQ2'):
+            fim.sq1_dtb(generated)
         sq1_ref = compile_dts(full_fixture(SQ1_OPPS))
         sq1_out, _ = fim.sq1_dtb(sq2_cur, sq1_ref)
         fdt = libfdt.Fdt(sq1_out)

@@ -1,4 +1,4 @@
-"""Retain the original universal template's SQ1 OPP profile on Linux 6.18.
+"""Build both Surface model profiles from Linux 6.18 and the project GPU policy.
 
 Only numeric GPU/GMU OPP entries are transferred, never 6.3.8 phandles, drivers,
 or the whole old DT. Both models share Image/initramfs and retain two GRUB items.
@@ -10,6 +10,14 @@ import subprocess
 from disk_image import module, require
 
 DEVICES = ('/soc@0/gpu@2c00000', '/soc@0/gmu@2c6a000')
+
+
+def source_board(compiled):
+    """Use the Surface DTB exported alongside the exact kernel and modules."""
+    board = compiled/'dtbs/qcom/sc8180x-surface-pro-x.dtb'
+    require(board.is_file(), 'Missing Surface Pro X DTB in kernel export: '+str(board))
+    thermal = module('surface_thermal', 'prepare-sq2-lts-thermal-dtb.py')
+    return thermal.build(board.read_bytes(), 'baseline-700')
 
 
 def children(fdt, node):
@@ -63,18 +71,42 @@ def describe(entries):
                    for v in entries.values()], key=lambda v: v['hz'])
 
 
-def sq1_dtb(current, reference):
+def source_profile(fdt, device, entries):
+    """Keep native GMU and GPU bandwidth votes, apply the shared SQ1 GPU policy."""
+    compat = bytes(fdt.getprop(fdt.path_offset(device), 'compatible')).split(b'\0')
+    if device == DEVICES[1]:
+        require(b'qcom,adreno-gmu' in compat, 'Expected Adreno GMU')
+        return entries
+    require(b'qcom,adreno-680.1' in compat, 'Expected SC8180X Adreno GPU')
+    thermal = module('surface_thermal', 'prepare-sq2-lts-thermal-dtb.py')
+    actual = {row['hz']: row['level'] for row in describe(entries)}
+    expected = thermal.gpu.BASE_OPPS | thermal.gpu_levels('baseline-700')
+    require(actual == expected and len(entries) == len(expected), 'Unknown SQ2 GPU operating points')
+    levels = thermal.gpu.BASE_OPPS | thermal.gpu_levels('validated-661')
+    desired = {}
+    for name, props in entries.items():
+        hz = int.from_bytes(props['opp-hz'], 'big')
+        if hz in levels:
+            desired[name] = {**props, 'opp-level': levels[hz].to_bytes(4, 'big')}
+    return desired
+
+
+def sq1_dtb(current, reference=None):
     import libfdt
-    new, old = libfdt.Fdt(current), libfdt.Fdt(reference)
+    new = libfdt.Fdt(current)
+    old = libfdt.Fdt(reference) if reference is not None else None
     new.resize(len(current) + 4096)
     changes = {}
     gpu_bw_enabled = False
     for device in DEVICES:
-        require(bytes(new.getprop(new.path_offset(device), 'compatible')) ==
-                bytes(old.getprop(old.path_offset(device), 'compatible')),
-                'Reference GPU/GMU identity does not match')
-        _, desired = profile(old, device)
         table, previous = profile(new, device)
+        if old is None:
+            desired = source_profile(new, device, previous)
+        else:
+            require(bytes(new.getprop(new.path_offset(device), 'compatible')) ==
+                    bytes(old.getprop(old.path_offset(device), 'compatible')),
+                    'Reference GPU/GMU identity does not match')
+            _, desired = profile(old, device)
         if device == '/soc@0/gpu@2c00000' and any('opp-peak-kBps' in v for v in previous.values()):
             gpu_bw_enabled = True
         changes[device] = {'before': describe(previous), 'after': describe(desired)}

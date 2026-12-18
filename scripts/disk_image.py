@@ -814,6 +814,9 @@ def build(args):
         for name in selected['files']:
             regular(bundle/name)
     manifest=json.loads((resources/'RESOURCE-MANIFEST.json').read_text())
+    if manifest.get('schema') == 2:
+        import prepare_firmware
+        prepare_firmware.verify(input_root, manifest)
     for name in manifest['efi_external_firmware']:
         regular(input_root/'kernel-6.18/firmware'/name)
     bootloader=input_root/'kernel-6.18/bootloader/BOOTAA64.EFI'
@@ -901,7 +904,13 @@ def build(args):
             'Portable boot requires a kernel built with the panel power handoff patch')
     (tree/'EFI/SQ2Nat/initramfs.cpio.gz').write_bytes(payload)
     shutil.copyfile(bootloader,tree/'EFI/BOOT/BOOTAA64.EFI')
-    shutil.copytree(input_root/'kernel-6.18/firmware',tree/'firmware',dirs_exist_ok=resume)
+    if manifest.get('schema') == 2:
+        for name in manifest['efi_external_firmware']:
+            target = tree/'firmware'/name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(input_root/'kernel-6.18/firmware'/name, target)
+    else:
+        shutil.copytree(input_root/'kernel-6.18/firmware',tree/'firmware',dirs_exist_ok=resume)
     for name,data in getattr(args, 'additional_firmware', {}).items():
         relative=Path(name)
         require(not relative.is_absolute() and '..' not in relative.parts, 'Invalid firmware path')

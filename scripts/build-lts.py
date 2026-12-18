@@ -433,6 +433,15 @@ def build_parser():
     prepare_camera.arguments(commands.add_parser('prepare-camera', help='build camera inputs with Quest 2 v77 libraries'), DEFAULT_PRIVATE)
     import prepare_sensors
     prepare_sensors.arguments(commands.add_parser('prepare-sensors', help='build sensor inputs for a source kernel'), DEFAULT_PRIVATE)
+    firmware = commands.add_parser('prepare-firmware', help='stage Surface recovery DSP firmware for the ESP')
+    firmware.add_argument('--private-root', type=Path, default=DEFAULT_PRIVATE)
+    firmware.add_argument('--inputs', type=Path, default=ROOT/'private')
+    efi = commands.add_parser('prepare-efi', help='build the model router and import a paired EL2 launcher')
+    efi.add_argument('--private-root', type=Path, default=DEFAULT_PRIVATE)
+    mode = efi.add_mutually_exclusive_group()
+    mode.add_argument('--router-only', action='store_true')
+    mode.add_argument('--el2-inputs', type=Path, help='directory with el2launch.efi and kernel-options.txt')
+    efi.add_argument('--use-paired-tcb', action='store_true', help='explicitly stage signed tcblaunch.exe from --el2-inputs instead of surface-prepared')
     return parser
 
 
@@ -446,6 +455,12 @@ def main(argv=None):
         if args.operation == 'prepare-venus':
             from venus_firmware import stage
             report = stage(args.inputs, args.private_root, args.profile, args.download)
+        elif args.operation == 'prepare-firmware':
+            from prepare_firmware import prepare
+            report = prepare(args.private_root.resolve(), args.inputs.resolve())
+        elif args.operation == 'prepare-efi':
+            from prepare_efi import prepare
+            report = prepare(args.private_root, args.el2_inputs, args.router_only, use_paired_tcb=args.use_paired_tcb)
         elif args.operation == 'prepare-sensors':
             from prepare_sensors import prepare
             report = prepare(args)

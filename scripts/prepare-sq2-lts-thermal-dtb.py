@@ -18,6 +18,14 @@ spec.loader.exec_module(gpu)
 u32 = lambda x: struct.pack('>I', x)
 
 
+def gpu_levels(gpu_profile):
+    if gpu_profile == 'validated-661':
+        return {590000000: 416, 661000000: 416}
+    if gpu_profile == 'baseline-700':
+        return {590000000: 416, 661000000: 432, 700000000: 432}
+    raise ValueError('Unknown GPU profile: '+gpu_profile)
+
+
 def build(raw, gpu_profile='baseline-700'):
     assert gpu_profile in ('validated-661', 'baseline-700')
     f = libfdt.Fdt(raw)
@@ -44,12 +52,12 @@ def build(raw, gpu_profile='baseline-700'):
     def put(path, key, value):
         f.setprop(f.path_offset(path), key, value)
 
-    frequencies = (590000000, 661000000, 700000000) if gpu_profile == 'baseline-700' else (590000000, 661000000)
-    for hz in frequencies:
+    frequencies = gpu_levels(gpu_profile)
+    for hz, level in frequencies.items():
         path = table + '/opp-' + str(hz)
         node(path)
         put(path, 'opp-hz', struct.pack('>Q', hz))
-        put(path, 'opp-level', u32(432 if gpu_profile == 'baseline-700' and hz >= 661000000 else 416))
+        put(path, 'opp-level', u32(level))
     # Keep native GPU hot/critical trips, bottom sensor and cooling map intact.
     zone = '/thermal-zones/gpu-top-thermal'
     trip = zone + '/trips/trip-point0'

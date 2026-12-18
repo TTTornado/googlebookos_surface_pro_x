@@ -2,6 +2,9 @@
  * Unknown/ambiguous SMBIOS processor identity fails closed, never guesses SQ2. */
 #include <efi.h>
 #include <efilib.h>
+#ifndef SPX_SQ2_TARGET
+#define SPX_SQ2_TARGET L"\\EFI\\SQ2Default\\el2launch.efi"
+#endif
 #ifndef FALLBACK
 #define FALLBACK 0
 #endif
@@ -94,7 +97,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st) {
     }
 #endif
     name=model==1 ? (FALLBACK?L"\\EFI\\SQ1Fallback\\el2launch.efi":L"\\EFI\\SQ1Default\\el2launch.efi")
-                  : (FALLBACK?L"\\EFI\\SQ2Fallback\\el2launch.efi":L"\\EFI\\SQ2Default\\el2launch.efi");
+                  : (FALLBACK?L"\\EFI\\SQ2Fallback\\el2launch.efi":SPX_SQ2_TARGET);
     ret=uefi_call_wrapper(st->BootServices->HandleProtocol,3,image,&LoadedImageProtocol,(VOID **)&loaded);
     if(EFI_ERROR(ret)) return ret;
     path=FileDevicePath(loaded->DeviceHandle,name); if(!path) return EFI_OUT_OF_RESOURCES;
