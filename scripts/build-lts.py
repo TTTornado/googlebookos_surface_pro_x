@@ -417,6 +417,8 @@ def build_parser():
     mode.add_argument('--core-only', action='store_true', help='explicit incomplete core compilation; excludes accepted external module overrides')
     build.add_argument('--venus-firmware', type=Path, help='bind the external Venus driver to a pinned image (default 00042)')
     mode.add_argument('--external-sources', type=Path, help='relocatable source root for the mandatory external module manifest')
+    import doctor
+    doctor.arguments(commands.add_parser('doctor', help='check build tools and inputs without building'))
     base = commands.add_parser('prepare-base', help='prepare stock Android slices, framework files and ARM64 GRUB')
     base.add_argument('--downloads', type=Path, default=ROOT/'private/downloads')
     base.add_argument('--private-root', type=Path, default=DEFAULT_PRIVATE)
@@ -454,6 +456,9 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
+        if args.operation == 'doctor':
+            import doctor
+            raise SystemExit(doctor.run(args))
         if args.operation == 'prepare-venus':
             from venus_firmware import stage
             report = stage(args.inputs, args.private_root, args.profile, args.download)
@@ -482,8 +487,13 @@ def main(argv=None):
             from full_image import import_private
             report = import_private(args.resources, args.private_root)
         elif args.operation == 'full-image':
+            import doctor
+            import toolchains
+            os.environ.update(toolchains.build_environment(args))
             from full_image import build as full_image_build
             report = full_image_build(args, compile_kernel)
+            receipt = doctor.build_receipt(args, report['source_commit'])
+            (args.output/'BUILD-ENVIRONMENT.json').write_text(json.dumps(receipt, indent=2)+'\n')
         elif args.operation == 'ota':
             from build_ota_package import build_ota_package
             report = build_ota_package(

@@ -235,15 +235,100 @@ def prepare_surface(output):
     return result
 
 
-def check_build_inputs(private):
-    required = ('template.img', 'kernel-6.18/source/SOURCE.json', 'kernel-6.18/source/source.tar.gz',
-                'kernel-6.18/toolchain.tar.gz', 'kernel-6.18/board.dts',
+def check_build_inputs(private, cross_compile=None, *, check_host=True):
+    """Check the default fresh hybrid build, without reuse or a Mica OTA base."""
+    from full_image_boot_source import check_inputs, efi_inputs
+    from mica_recovery import MANIFEST, validate
+    from venus_firmware import ESP_PATH, identify, verify_efi
+    required = ('mica/'+MANIFEST, 'RESOURCE-MANIFEST.json', 'kernel-6.18/source/SOURCE.json',
+                'kernel-6.18/gnu-efi/inc/efi.h',
                 'kernel-6.18/bootloader/BOOTAA64.EFI', 'full-image-runtime/records.json',
-                'camera/CAMERA.json', 'sensors/sensors-bundle.json')
-    required += tuple('kernel-6.18/EFI/SQ2Nat/'+n for n in
-                      ('start.efi', 'el2launch.efi', 'qebspilaa64.efi', 'tcblaunch.exe', 'kernel-options.txt'))
+                'camera/CAMERA.json', 'sensors/sensors-bundle.json', ESP_PATH.as_posix())
+    required += tuple(Path(os.path.relpath(path, private)).as_posix() for path in efi_inputs(private).values())
+    from toolchains import cross_prefix
+    cross_compile = cross_prefix(cross_compile)
+    if not cross_compile and check_host:
+        required += ('kernel-6.18/toolchain.tar.gz',)
     missing = [n for n in required if not (private/n).is_file() or not (private/n).stat().st_size]
     errors = []
+    routes = efi_inputs(private)
+    if routes['start.efi'].is_file():
+        import prepare_efi
+        try:
+            if all(path.is_file() for path in routes.values()):
+                prepare_efi.check_inputs(private)
+            else:
+                prepare_efi.validate_router(routes['start.efi'].read_bytes())
+        except (OSError, ValueError) as exc:
+            errors.append('EFI: '+str(exc))
+    resources = None
+    venus_data = None
+    if ESP_PATH.as_posix() not in missing:
+        try:
+            data = (private/ESP_PATH).read_bytes()
+            identify(data)
+            venus_data = data
+        except (OSError, ValueError) as exc:
+            errors.append('venus: '+str(exc))
+    if 'mica/'+MANIFEST not in missing:
+        try:
+            validate(private/'mica')
+        except (OSError, ValueError) as exc:
+            errors.append('mica: '+str(exc))
+    tools = ['dtc', 'git'] if check_host else []
+    if check_host and cross_compile:
+        tools.append(cross_compile+'gcc')
+    for tool in tools:
+        if not shutil.which(tool):
+            errors.append('Missing build tool: '+tool)
+    if check_host and importlib.util.find_spec('libfdt') is None:
+        errors.append('Missing Python module: libfdt')
+    if check_host and 'kernel-6.18/gnu-efi/inc/efi.h' not in missing:
+        try:
+            check_inputs(private/'kernel-6.18/gnu-efi')
+        except ValueError as exc:
+            errors.append(str(exc))
+    missing_bodies = 0
+    for filename in ('kernel-6.18/source/SOURCE.json', 'RESOURCE-MANIFEST.json', 'full-image-runtime/records.json'):
+        if filename in missing:
+            continue
+        try:
+            data = json.loads((private/filename).read_text())
+            if not isinstance(data, dict) or not data:
+                raise ValueError('Expected a nonempty object')
+            if filename.endswith('SOURCE.json'):
+                if data.get('current_release_patches') is not True:
+                    errors.append('Kernel source lacks current release patches')
+                files = ['kernel-6.18/source/'+safe_name(data['archive'])]
+            elif filename == 'RESOURCE-MANIFEST.json':
+                if data.get('schema') == 2:
+                    import prepare_firmware
+                    prepare_firmware.verify(private, data)
+                    resources = data
+                if not isinstance(data['efi_external_firmware'], list):
+                    raise ValueError('Expected an EFI firmware list')
+                files = ['kernel-6.18/firmware/'+safe_name(n) for n in data['efi_external_firmware']]
+            else:
+                if (private/'full-image-runtime/BASE.json').exists():
+                    errors.append('Partial runtime-base cannot be used for full-image.')
+                if (private/'full-image-runtime/RUNTIME.json').is_file():
+                    from runtime_boot import verify_services
+                    verify_services(data, lambda name: (private/'full-image-runtime/files'/name).read_bytes())
+                if 'init' not in data:
+                    errors.append('Runtime lacks init. The component base is incomplete.')
+                for n, rec in data.items():
+                    name = 'full-image-runtime/files/'+safe_name(n)
+                    if rec[1][1] & 0o170000 != 0o040000 and not (private/name).is_file():
+                        missing_bodies += 1
+                        if missing_bodies <= 10:
+                            missing.append(name)
+                continue
+            for name in files:
+                path = private/name
+                if not path.is_file() or not path.stat().st_size:
+                    missing.append(name)
+        except (OSError, KeyError, IndexError, TypeError, ValueError) as exc:
+            errors.append(filename+': '+str(exc))
     for name in ('camera', 'sensors'):
         filename = 'CAMERA.json' if name == 'camera' else 'sensors-bundle.json'
         if (private/name/filename).is_file():
@@ -251,11 +336,19 @@ def check_build_inputs(private):
                 spec = importlib.util.spec_from_file_location(name, ROOT/'scripts'/('full_image_'+name+'.py'))
                 module = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(module)
-                module.load(private/name)
+                if name == 'camera':
+                    module.load(private/name, source_build=True)
+                else:
+                    sensors = module.load(private/name, source_build=True)
+                    if resources is not None:
+                        prepare_firmware.check_sensors(resources, sensors)
+                    if venus_data is not None:
+                        verify_efi(venus_data, sensors['qebspilaa64.efi'])
             except Exception as exc:
                 errors.append(name+': '+str(exc))
     # This is input presence/component validation, not a dry run of compilation.
     return {'private_root': str(private), 'missing': missing, 'errors': errors,
+            'missing_runtime_file_count': missing_bodies,
             'input_preflight_passed': not missing and not errors, 'build_verified': False}
 
 
@@ -294,7 +387,7 @@ def main():
                           'build_ready': False, 'unresolved': result['unresolved'],
                           'surface_missing': surface['missing'], 'surface_conflicts': surface['conflicts']}, indent=2))
     if a.private_root:
-        result = check_build_inputs(a.private_root.resolve())
+        result = check_build_inputs(a.private_root.resolve(), a.cross_compile)
         print(json.dumps(result, indent=2))
         if not result['input_preflight_passed']:
             return 2
