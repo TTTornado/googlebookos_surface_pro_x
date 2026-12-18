@@ -413,6 +413,8 @@ def build_parser():
     base.add_argument('--download', action='store_true', help='fetch missing pinned files')
     import prepare_platform
     prepare_platform.arguments(commands.add_parser('prepare-platform', help='build native AOSP HALs from pinned inputs'), DEFAULT_PRIVATE)
+    import prepare_camera
+    prepare_camera.arguments(commands.add_parser('prepare-camera', help='build camera inputs with Quest 2 v77 libraries'), DEFAULT_PRIVATE)
     return parser
 
 
@@ -423,7 +425,10 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        if args.operation == 'prepare-platform':
+        if args.operation == 'prepare-camera':
+            from prepare_camera import prepare
+            report = prepare(args)
+        elif args.operation == 'prepare-platform':
             from prepare_platform import prepare
             report = prepare(args)
         elif args.operation == 'prepare-base':

@@ -11,10 +11,11 @@ p.add_argument('toolchains',type=Path)
 p.add_argument('output',type=Path)
 p.add_argument('--platform-headers', type=Path, required=True)
 p.add_argument('--binder-library', type=Path, required=True)
+p.add_argument('--ndk-llvm', type=Path)
 a=p.parse_args()
 root=Path(__file__).resolve().parents[1]
 tc=a.toolchains.resolve()
-ndk=tc/'sq2-graphics/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64'
+ndk=a.ndk_llvm or tc/'sq2-graphics/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64'
 includes=[a.platform_headers.resolve(),
           tc/'sq2-graphics/src/mesa-26.2.4/include/android_stub',
           a.aidl.resolve()/'include',a.dependencies.resolve()/'system-media',

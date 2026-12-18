@@ -42,6 +42,8 @@ for original in baseline['commands']:
     # Always compile the staged source closure, including commands from a
     # prior build directory. Reusing that old .cpp would bypass new patches.
     cmd = [str(staged/Path(v).name) if Path(v).name in used else v for v in original]
+    # Keep __FILE__ stable when the source is staged in a fresh build directory.
+    cmd += [f'-ffile-prefix-map={staged}=probe/graphics', f'-ffile-prefix-map={root}/probe/camera=probe/camera']
     index = cmd.index('-o')+1
     cmd[index] = str(out/Path(cmd[index]).name)
     subprocess.run(cmd, check=True)

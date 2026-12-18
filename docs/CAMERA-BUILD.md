@@ -2,7 +2,15 @@
 
 Front and rear camera support builds from Linux drivers, the SC8180X/sensor patches in this repository, the software ISP, and the Android Camera provider—no Surface boot-bundle extraction or Windows camera drivers are required. The Hybrid buffer bridge still requires matching platform headers, generated interfaces, and linked libraries from the shared SDK/donor platform.
 
-## Preparing Inputs
+## Standard build
+
+Complete [prepare-platform](DEPENDENCIES.md#prepare-platform) and keep the same `SPX_PLATFORM_ROOT`. Linux x86_64 needs NDK r28c, `patch` and `debugfs` from e2fsprogs. Run `python3 scripts/build.py prepare-camera --download` to fetch two pinned ranges from a third-party Quest 2 v77 archive. Alternatively, run `python scripts/build.py prepare-camera --fetch-only` on Windows, followed by `python3 scripts/build.py prepare-camera` offline in WSL.
+
+The default cache is `private/downloads/`. Use `--inputs` to select its parent. The script checks platform pins, provider and range hashes, verifies the reconstructed temporary vendor partition and extracts and verifies only `libgrallocutils.so` and `libqdMetaData.so`. It does not verify OEM signatures or read the full ZIP or pre2. The reported `BOOTSTRAP.json` records inputs and commands.
+
+The default `private/build-inputs/camera/` contains `CAMERA.json`, provider, Mapper5 and allocator. Existing directories are preserved. Use a fresh `--private-root` to rebuild. Validate with `python3 scripts/build.py doctor --inputs`. The standard `full-image` flow reads the schema 2 manifest and builds camera modules against the current kernel.
+
+## Manual build with explicit kernel and platform inputs
 
 Copy `configs/camera-build.example.json` to a local config and update the paths below. Relative paths resolve against the JSON file's directory.
 
@@ -44,4 +52,4 @@ Pass the output directory to the standard Hybrid full-image build (see [STANDARD
 python3 scripts/build.py full-image --graphics hybrid --private-root /path/to/platform-inputs --camera-inputs out/camera-from-source/camera --output out/full-camera-image --esp-only
 ```
 
-In `source` kernel mode, camera modules are recompiled against the current kernel while userspace uses the generated bundle. Build logs are written to `build/*.log` and command records to `build/commands.json`.
+Camera modules are recompiled against the current kernel while userspace uses the generated bundle. Build logs are written to `build/*.log` and command records to `build/commands.json`.

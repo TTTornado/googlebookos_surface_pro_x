@@ -28,9 +28,9 @@ def read_inputs(path):
     return data
 
 
-def graphics_commands(inputs):
+def graphics_commands(inputs, *, llvm=None):
     tc = inputs["toolchains"]
-    ndk = tc/"sq2-graphics/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64"
+    ndk = llvm or tc/"sq2-graphics/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64"
     source = ROOT/"probe/graphics"
     common = [str(ndk/"bin/clang++"), "--target=aarch64-linux-android35", "-std=c++20",
               "-O2", "-fno-rtti", "-nostdlib++", "-Wall", "-Wextra", "-Werror",

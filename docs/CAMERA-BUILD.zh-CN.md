@@ -2,7 +2,15 @@
 
 前后摄支持基于 Linux 驱动、仓库中的 SC8180X/传感器补丁、软件 ISP 和 Android Camera provider 构建，无需从 Surface 提取启动包或引入 Windows 摄像头驱动。Hybrid 缓冲桥接仍需共用 SDK/供体平台匹配的头文件、生成接口及链接库。
 
-## 准备输入
+## 标准构建
+
+完成 [prepare-platform](DEPENDENCIES.zh-CN.md#prepare-platform) 并沿用其 `SPX_PLATFORM_ROOT`。Linux x86_64 需要 NDK r28c、`patch` 和 e2fsprogs 的 `debugfs`。运行 `python3 scripts/build.py prepare-camera --download` 下载第三方 Quest 2 v77 的两个固定片段。也可在 Windows 运行 `python scripts/build.py prepare-camera --fetch-only`，再到 WSL 运行 `python3 scripts/build.py prepare-camera` 离线打包。
+
+默认使用 `private/downloads/`，可用 `--inputs` 指定其父目录。脚本核对平台版本、Provider 和片段哈希，重建并校验临时 vendor 分区，仅提取并验证 `libgrallocutils.so` 和 `libqdMetaData.so`。不验证 OEM 签名，不读取完整 ZIP 或 pre2。返回的 `BOOTSTRAP.json` 记录输入和命令。
+
+默认输出 `private/build-inputs/camera/`，含 `CAMERA.json`、Provider、Mapper5 和 Allocator。已有目录不会被覆盖，重建时可用 `--private-root` 指向新目录。运行 `python3 scripts/build.py doctor --inputs` 校验。标准 `full-image` 自动读取 schema 2 清单，随目标内核编译相机模块。
+
+## 手动指定完整内核与平台输入
 
 复制 `configs/camera-build.example.json` 为本地配置并修改以下路径。所有相对路径均按 JSON 所在目录解析。
 
@@ -44,4 +52,4 @@ python3 scripts/build-spx-camera-bundle.py --inputs private/camera-build.json --
 python3 scripts/build.py full-image --graphics hybrid --private-root /path/to/platform-inputs --camera-inputs out/camera-from-source/camera --output out/full-camera-image --esp-only
 ```
 
-`source` 内核模式下会针对当前内核重编 camera 模块，用户空间使用刚生成的包。构建日志位于 `build/*.log`，命令记录位于 `build/commands.json`。
+构建时会针对当前内核重编 camera 模块，用户空间使用刚生成的包。构建日志位于 `build/*.log`，命令记录位于 `build/commands.json`。
