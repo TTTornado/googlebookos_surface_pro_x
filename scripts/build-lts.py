@@ -411,6 +411,8 @@ def build_parser():
     base.add_argument('--downloads', type=Path, default=ROOT/'private/downloads')
     base.add_argument('--private-root', type=Path, default=DEFAULT_PRIVATE)
     base.add_argument('--download', action='store_true', help='fetch missing pinned files')
+    import prepare_platform
+    prepare_platform.arguments(commands.add_parser('prepare-platform', help='build native AOSP HALs from pinned inputs'), DEFAULT_PRIVATE)
     return parser
 
 
@@ -421,7 +423,10 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        if args.operation == 'prepare-base':
+        if args.operation == 'prepare-platform':
+            from prepare_platform import prepare
+            report = prepare(args)
+        elif args.operation == 'prepare-base':
             from mica_recovery import prepare_base
             report = prepare_base(args.downloads, args.private_root, args.download)
         elif args.operation == 'import-private':
