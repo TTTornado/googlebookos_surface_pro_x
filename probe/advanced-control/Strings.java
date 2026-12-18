@@ -1024,7 +1024,7 @@ public final class Strings {
     }
 
     public String otaSelectHint() {
-        return t("支持 .tar.gz / .img / .img.gz", "Supports .tar.gz / .img / .img.gz");
+        return t("仅支持 .tar.gz 格式的 OTA 升级包", "OTA archives (.tar.gz) only");
     }
 
     public String otaSelectButton() {
@@ -1053,12 +1053,6 @@ public final class Strings {
             }
             return t("轻量描述包（super 无变化）", "Manifest update (super unchanged)");
         }
-        if ("full-img-gz".equals(kind)) {
-            return t("完整镜像包（.img.gz 全量更新）", "Full disk image (.img.gz)");
-        }
-        if ("full-img".equals(kind)) {
-            return t("完整镜像包（.img 全量更新）", "Full disk image (.img)");
-        }
         return t("未知包格式", "Unknown format");
     }
 
@@ -1083,15 +1077,15 @@ public final class Strings {
                     "Includes super (" + fmtBytes(superBytes) + ")");
         }
         if (!compatible) {
-            return t("super 基线不匹配，请使用完整镜像包",
-                    "super baseline mismatch; use a full image");
+            return t("super 基线不匹配，请使用全量 OTA 包",
+                    "super baseline mismatch; use a full OTA archive");
         }
         return t("仅更新引导与系统载荷", "Updates boot & system payload only");
     }
 
     public String otaPackageMeta(String version, int fileCount, long pkgBytes, String sha) {
         StringBuilder sb = new StringBuilder();
-        if (version != null && !version.isEmpty() && !"full-image".equals(version)) {
+        if (version != null && !version.isEmpty()) {
             sb.append(t("目标版本：", "Target: ")).append(version).append(" · ");
         }
         if (fileCount > 0) {
@@ -1235,13 +1229,14 @@ public final class Strings {
 
     public String otaErrorMessage(String code) {
         if ("unsupported_package_format".equals(code)) {
-            return t("不支持的升级包格式", "Unsupported package format");
+            return t("请选择 .tar.gz 格式的 OTA 升级包", "Select a .tar.gz OTA archive");
         }
         if ("invalid_ota_manifest".equals(code) || "unsupported_manifest_schema".equals(code)) {
             return t("无效的 OTA 清单", "Invalid OTA manifest");
         }
-        if ("invalid_full_image_gpt".equals(code)) {
-            return t("无效的镜像分区表", "Invalid GPT image");
+        if ("incompatible_data_policy".equals(code)) {
+            return t("无法确认数据加密策略兼容，已停止升级。请使用兼容的 FBE v2 OTA 包。",
+                    "Update stopped because data compatibility could not be verified. Use a compatible FBE v2 OTA archive.");
         }
         if ("super_partition_too_small".equals(code)) {
             return t("super 分区空间不足", "super partition too small");

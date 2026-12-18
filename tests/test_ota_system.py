@@ -622,6 +622,8 @@ public class OtaJavaTest {
         }
         Strings zh = new Strings(Locale.SIMPLIFIED_CHINESE);
         Strings en = new Strings(Locale.US);
+        check(zh.otaErrorMessage("incompatible_data_policy").contains("已停止升级"), "zh policy");
+        check(en.otaErrorMessage("incompatible_data_policy").contains("Update stopped"), "en policy");
         check(zh.otaTitle().contains("系统更新"), "zh title");
         check(en.otaTitle().toLowerCase(Locale.US).contains("system update"), "en title");
         check(zh.otaWipeDataTitle().contains("全新安装"), "zh wipe");
@@ -643,7 +645,7 @@ public class OtaJavaTest {
             # Build real APK and verify SYSTEM_UPDATE_SETTINGS intent filter is registered
             apk_path = td / 'SurfaceAdvancedControl.apk'
             adv_ctrl.build_apk(apk_path)
-            aapt2 = adv_ctrl._find_sdk() / 'android-15/aapt2'
+            aapt2 = adv_ctrl.toolchains.sdk_paths(adv_ctrl._find_sdk())[1] / 'aapt2'
             dump = subprocess.check_output([str(aapt2), 'dump', 'xmltree', str(apk_path), '--file', 'AndroidManifest.xml'], text=True)
             self.assertIn('android.settings.SYSTEM_UPDATE_SETTINGS', dump)
             self.assertIn('.SystemUpdateActivity', dump)
@@ -692,6 +694,7 @@ case "${{1:-}}" in
             "id -u") echo 0 ;;
             *"chmod 755"*) exit 0 ;;
             *"probe"*)
+                echo "DATA_COMPATIBLE=${{MOCK_COMPATIBLE:-0}}"
                 printf 'SUPER_BYTES=12884901888\\nESP_BYTES=2147483648\\nDATA_FREE_BYTES=64424509440\\nHAS_OTA_INFO=%s\\nCURRENT_SUPER_SHA256=%s\\nKERNEL=6.18.60-sq2-android1\\n' "${{MOCK_HAS_OTA:-0}}" "${{MOCK_SUPER_SHA:-}}"
                 ;;
             *"check-staged-pkg"*)
@@ -704,13 +707,8 @@ case "${{1:-}}" in
             *"stage-pkg"*)
                 echo "OK_STAGED=verified"
                 ;;
-            *"extract-esp-on-device"*)
-                echo "OK_ESP_EXTRACTED=dummy"
-                ;;
-            *"apply-full-esp-and-pending"*)
-                echo "OK_OFFLINE_STAGED"
-                ;;
             *"apply-manifest"*)
+                [ "${{MOCK_DENY_APPLY:-0}}" = 0 ] || exit 1
                 echo "OK_ONLINE_APPLIED"
                 ;;
             *"reboot"*)
@@ -730,35 +728,43 @@ esac
             self.assertNotEqual(p_reject.returncode, 0)
             self.assertIn('legacy build', p_reject.stderr)
 
-            # 2) Legacy v0.7.0 accepts full .img.gz with --keep-data and schedules APPLY_SUPER=1, WIPE_DATA=0
-            log_file.write_text('')
-            p_full = subprocess.run(
-                ['sh', str(script), '--adb', str(mock_adb), '-p', str(img_gz), '--version', 'v0.8.0', '--yes'],
-                env=dict(os.environ, MOCK_HAS_OTA='0'), text=True, capture_output=True,
-            )
-            self.assertEqual(p_full.returncode, 0, p_full.stderr + p_full.stdout)
-            calls = log_file.read_text()
-            self.assertIn(f'extract-esp-on-device full-img-gz {parts[1]["offset"]} {parts[1]["bytes"]}', calls)
-            self.assertIn('apply-full-esp-and-pending', calls)
-            self.assertIn(' full-img-gz 0 v0.8.0 ', calls)
-            self.assertIn('reboot', calls)
+            # Reject both disk formats locally even with --force and --wipe-data.
+            for image in (img, img_gz):
+                for flags in ([], ['--wipe-data', '--force']):
+                    log_file.write_text('')
+                    rejected = subprocess.run(
+                        ['sh', str(script), '--adb', str(mock_adb), '-p', str(image), '--yes', *flags],
+                        text=True, capture_output=True)
+                    self.assertNotEqual(rejected.returncode, 0)
+                    self.assertIn('expected OTA .tar.gz', rejected.stderr)
+                    self.assertEqual(log_file.read_text(), '')
 
-            # 3) Full .img.gz with --wipe-data passes WIPE_DATA=1
             log_file.write_text('')
             p_wipe = subprocess.run(
-                ['sh', str(script), '--adb', str(mock_adb), '-p', str(img_gz), '--wipe-data', '--no-reboot', '--yes'],
-                env=dict(os.environ, MOCK_HAS_OTA='0'), text=True, capture_output=True,
-            )
+                ['sh', str(script), '--adb', str(mock_adb), '-p', delta_ota['archive'], '--wipe-data', '--no-reboot', '--yes'],
+                env=dict(os.environ, MOCK_HAS_OTA='1'), text=True, capture_output=True)
             self.assertEqual(p_wipe.returncode, 0, p_wipe.stderr + p_wipe.stdout)
             calls = log_file.read_text()
-            self.assertIn(' full-img-gz 1 full-image ', calls)
+            self.assertIn(f'apply-manifest {delta_ota["archive_sha256"]} 0 1 v0.8.0', calls)
             self.assertNotIn('spx-adb-helper.sh reboot', calls)
+
+            # Neither --force nor a successful probe overrides a failed recheck.
+            for compatible in ('0', '1'):
+                log_file.write_text('')
+                denied = subprocess.run(
+                    ['sh', str(script), '--adb', str(mock_adb), '-p', delta_ota['archive'], '--force', '--yes'],
+                    env=dict(os.environ, MOCK_COMPATIBLE=compatible, MOCK_DENY_APPLY='1'),
+                    text=True, capture_output=True,
+                )
+                self.assertNotEqual(denied.returncode, 0)
+                self.assertNotIn('spx-adb-helper.sh reboot', log_file.read_text())
+                self.assertEqual('apply-manifest' in log_file.read_text(), compatible == '1')
 
             # 4) Device with matching super SHA accepts delta OTA online
             log_file.write_text('')
             p_delta = subprocess.run(
                 ['sh', str(script), '--adb', str(mock_adb), '-p', delta_ota['archive'], '--yes'],
-                env=dict(os.environ, MOCK_HAS_OTA='1', MOCK_SUPER_SHA=delta_ota['super_sha256']),
+                env=dict(os.environ, MOCK_HAS_OTA='1', MOCK_COMPATIBLE='1', MOCK_SUPER_SHA=delta_ota['super_sha256']),
                 text=True, capture_output=True,
             )
             self.assertEqual(p_delta.returncode, 0, p_delta.stderr + p_delta.stdout)
@@ -766,19 +772,18 @@ esac
 
             # 5) Already-staged matching package skips redundant adb push
             log_file.write_text('')
-            img_gz_sha = hashlib.sha256(img_gz.read_bytes()).hexdigest()
             p_hit = subprocess.run(
-                ['sh', str(script), '--adb', str(mock_adb), '-p', str(img_gz), '--no-reboot', '--yes'],
-                env=dict(os.environ, MOCK_HAS_OTA='0', MOCK_STAGED_HIT=img_gz_sha),
+                ['sh', str(script), '--adb', str(mock_adb), '-p', delta_ota['archive'], '--wipe-data', '--no-reboot', '--yes'],
+                env=dict(os.environ, MOCK_HAS_OTA='1', MOCK_STAGED_HIT=delta_ota['archive_sha256']),
                 text=True, capture_output=True,
             )
             self.assertEqual(p_hit.returncode, 0, p_hit.stderr + p_hit.stdout)
             calls_hit = log_file.read_text()
             self.assertNotIn('/data/local/tmp/spx-ota-upload.pkg', calls_hit)
-            self.assertIn('apply-full-esp-and-pending', calls_hit)
+            self.assertIn('apply-manifest', calls_hit)
 
-    def test_grub_cfg_repair_and_dualboot_preservation(self):
-        """Ensure legacy/trial grub.cfg (e.g. SQ2N19 + grubenv) is repaired to SQ2Nat while Windows dual-boot is preserved."""
+    def test_grub_cfg_repair_and_preservation(self):
+        """Ensure legacy/non-SQ2Nat grub.cfg and stale grubenv are repaired to SQ2Nat while valid single-OS grub.cfg is preserved."""
         ps1_text = (ROOT / 'tools/Upgrade-GooglebookViaAdb.ps1').read_text(encoding='utf-8')
         m = re.search(r"(?s)\$deviceHelper = @'\r?\n(.*?)\r?\n'@", ps1_text)
         self.assertIsNotNone(m, 'Missing embedded $deviceHelper in Upgrade-GooglebookViaAdb.ps1')
@@ -892,7 +897,7 @@ esac
             super_data = b'P' * (1024 * 1024)
             esp_data = b'Q' * (1024 * 1024)
             img = td / 'test.img'
-            parts = make_synthetic_gpt_image(img, super_data, esp_data)
+            make_synthetic_gpt_image(img, super_data, esp_data)
             img_gz = td / 'test.img.gz'
             img_gz.write_bytes(gzip.compress(img.read_bytes(), compresslevel=1))
 
@@ -910,7 +915,6 @@ esac
                 return 'C:\\' + str(rel).replace('/', '\\')
 
             test_ps = td / 'run-test.ps1'
-            out_esp = td / 'extracted-esp.fat'
             test_ps.write_text(
                 '$ErrorActionPreference = "Stop"\n'
                 f'$ps1 = "{to_win(ps1_copy)}"\n'
@@ -922,11 +926,13 @@ esac
                 '$m = [regex]::Match($raw, "(?s)\\$nativeCode = @\'\\r?\\n(.*?)\\r?\\n\'@")\n'
                 'if (-not $m.Success) { throw "Could not find embedded C# block" }\n'
                 'Add-Type -TypeDefinition $m.Groups[1].Value -Language CSharp\n'
-                f'$g = [SpxAdbOtaNative]::InspectPackage("{to_win(img_gz)}")\n'
-                f'if ($g.Kind -ne "full-img-gz" -or $g.SuperOffset -ne {parts[0]["offset"]} -or $g.EspBytes -ne {parts[1]["bytes"]}) {{ throw "Bad GPT inspect" }}\n'
+                f'foreach ($disk in @("{to_win(img)}","{to_win(img_gz)}")) {{\n'
+                '    $blocked = $false\n'
+                '    try { [SpxAdbOtaNative]::InspectPackage($disk) } catch { $blocked = $true }\n'
+                '    if (-not $blocked) { throw "Disk image accepted" }\n'
+                '}\n'
                 f'$t = [SpxAdbOtaNative]::InspectPackage("{to_win(delta_ota["archive"])}")\n'
-                'if ($t.Kind -ne "manifest" -or $t.Version -ne "v0.8.0" -or $t.SuperIncluded) { throw "Bad manifest inspect" }\n'
-                f'[SpxAdbOtaNative]::ExtractRegion("{to_win(img_gz)}", $true, {parts[1]["offset"]}, {parts[1]["bytes"]}, "{to_win(out_esp)}")\n'
+                'if (-not $t.CompatibleTarget -or $t.Kind -ne "manifest" -or $t.Version -ne "v0.8.0" -or $t.SuperIncluded) { throw "Bad manifest inspect" }\n'
                 'Write-Output "POWERSHELL_OTA_TEST_OK"\n',
                 encoding='utf-8',
             )
@@ -936,7 +942,6 @@ esac
             )
             self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
             self.assertIn('POWERSHELL_OTA_TEST_OK', p.stdout)
-            self.assertEqual(out_esp.read_bytes(), esp_data)
 
 
     def test_ota_stage_promotes_applied_pending_reboot_to_ok(self):

@@ -27,8 +27,7 @@ import java.util.Locale;
 /**
  * Modern Material 3 / Material You System Update page replacing stock Settings -> System update.
  * Supports:
- *   - Delta / manifest OTA archives (.tar.gz) when super is unchanged (or full manifest with super)
- *   - Full GPT disk images (.img / .img.gz)
+ *   - Full and incremental manifest OTA archives (.tar.gz)
  *   - Explicit data retention choice for ALL update modes: Keep user data vs Clean install (wipe)
  *   - Live progress tracking, pending offline update management, and one-tap reboot.
  */
@@ -128,8 +127,7 @@ public final class SystemUpdateActivity extends Activity {
             "application/gzip",
             "application/x-gzip",
             "application/x-tar",
-            "application/octet-stream",
-            "*/*"
+            "application/octet-stream"
         });
         try {
             startActivityForResult(intent, REQ_PICK_PACKAGE);
@@ -908,7 +906,7 @@ public final class SystemUpdateActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
 
-        boolean willBeOffline = pkg.superIncluded || wipeDataSelected || !"manifest".equals(pkg.packageKind);
+        boolean willBeOffline = pkg.superIncluded || wipeDataSelected;
         boolean canInstall = !busy && otaState.bridgeReady && (pkg.superIncluded || pkg.superCompatible);
         int bg = wipeDataSelected ? theme.dangerBadgeFg : theme.primary;
         int fg = wipeDataSelected ? (theme.dark ? 0xFF3E0A06 : 0xFFFFFFFF) : theme.onPrimary;

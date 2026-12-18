@@ -1,9 +1,7 @@
 #!/bin/sh
 # One-click ADB upgrade for Surface Pro X Googlebook OS (Linux / macOS).
 # Supports legacy v0.7.0 (39-partition) and newer 5-partition devices.
-# Accepts:
-#   - Full disk image (.img.gz / .img)   -> offline full update (super + ESP)
-#   - Manifest OTA archive (.tar.gz)     -> manifest-guided delta or full update
+# Accepts full or incremental manifest OTA archives (.tar.gz).
 # Supports keeping user data (default) or clean install (--wipe-data).
 set -eu
 
@@ -23,7 +21,7 @@ Usage:
   sh tools/upgrade-googlebook-via-adb.sh --package <path> [options]
 
 Options:
-  -p, --package PATH     Update package (.img.gz, .img, or OTA .tar.gz) [required]
+  -p, --package PATH     OTA archive (.tar.gz) [required]
   -s, --serial SERIAL    Target ADB device serial (when multiple devices connected)
       --adb PATH         Path to adb executable (default: adb)
       --keep-data        Preserve user data, apps, Wi-Fi & touch calibration (default)
@@ -36,11 +34,11 @@ Options:
   -h, --help             Show this help
 
 Examples:
-  # Upgrade v0.7.0 -> latest while keeping all user data & touch calibration:
-  sh tools/upgrade-googlebook-via-adb.sh -p surface-pro-x-6.18-hybrid-generic.img.gz
+  # Preserve data on a compatible stock HSUM / FBE v2 installation:
+  sh tools/upgrade-googlebook-via-adb.sh -p surface-pro-x-6.18-hybrid-ota-full.tar.gz
 
   # Clean install (wipe user data):
-  sh tools/upgrade-googlebook-via-adb.sh -p surface-pro-x-6.18-hybrid-generic.img.gz --wipe-data
+  sh tools/upgrade-googlebook-via-adb.sh -p surface-pro-x-6.18-hybrid-ota-full.tar.gz --wipe-data
 
   # Fast incremental update on devices already on 5-partition layout:
   sh tools/upgrade-googlebook-via-adb.sh -p surface-pro-x-6.18-hybrid-ota-esp.tar.gz
@@ -113,18 +111,13 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 # ---- 1. Local Package Inspection ----
 
 detect_header_kind() {
-    # Reads first 1024 bytes from stdin; prints gzip | full-img | tar | unknown
+    # Reads the first 1024 bytes to distinguish gzip and tar.
     od -An -tx1 -v -N 1024 | awk '
     {
         for (i = 1; i <= NF; i++) b[n++] = tolower($i)
     }
     END {
         if (n >= 2 && b[0] == "1f" && b[1] == "8b") { print "gzip"; exit }
-        if (n >= 520 && b[510] == "55" && b[511] == "aa" &&
-            b[512] == "45" && b[513] == "46" && b[514] == "49" && b[515] == "20" &&
-            b[516] == "50" && b[517] == "41" && b[518] == "52" && b[519] == "54") {
-            print "full-img"; exit
-        }
         if (n >= 263 && b[257] == "75" && b[258] == "73" && b[259] == "74" &&
             b[260] == "61" && b[261] == "72") {
             print "tar"; exit
@@ -133,119 +126,49 @@ detect_header_kind() {
     }'
 }
 
-parse_gpt_stream() {
-    # Reads first 34*512 = 17408 bytes (MBR + GPT header + 128*128 entries) from stdin.
-    # Outputs: <name>\t<offset_bytes>\t<size_bytes>
-    od -An -tx1 -v -N 17408 | awk '
-    BEGIN {
-        for (i = 0; i < 16; i++) {
-            hex[sprintf("%x", i)] = i
-        }
-    }
-    function u8(idx) { return hex[substr(b[idx],1,1)] * 16 + hex[substr(b[idx],2,1)] }
-    function u32(idx) { return u8(idx) + u8(idx+1)*256 + u8(idx+2)*65536 + u8(idx+3)*16777216 }
-    function u64(idx) { return u32(idx) + u32(idx+4) * 4294967296 }
-    {
-        for (i = 1; i <= NF; i++) b[n++] = tolower($i)
-    }
-    END {
-        if (n < 1024) exit 1
-        if (b[510] != "55" || b[511] != "aa") exit 1
-        if (b[512] != "45" || b[513] != "46" || b[514] != "49" || b[515] != "20" ||
-            b[516] != "50" || b[517] != "41" || b[518] != "52" || b[519] != "54") exit 1
-        entries_lba = u64(512 + 72)
-        num_entries = u32(512 + 80)
-        entry_size  = u32(512 + 84)
-        table_off = entries_lba * 512
-        if (entry_size < 128 || num_entries < 1 || table_off + num_entries * entry_size > n) exit 1
-        for (e = 0; e < num_entries; e++) {
-            base = table_off + e * entry_size
-            nz = 0
-            for (k = 0; k < 16; k++) if (b[base + k] != "00") { nz = 1; break }
-            if (!nz) continue
-            flba = u64(base + 32)
-            llba = u64(base + 40)
-            if (llba < flba) continue
-            name = ""
-            for (k = 0; k < 36; k++) {
-                lo = u8(base + 56 + k * 2)
-                hi = u8(base + 56 + k * 2 + 1)
-                if (lo == 0 && hi == 0) break
-                if (hi == 0 && lo >= 32 && lo <= 126) name = name sprintf("%c", lo)
-                else name = name "_"
-            }
-            printf "%s\t%.0f\t%.0f\n", name, flba * 512, (llba - flba + 1) * 512
-        }
-    }'
-}
-
 log "Inspecting package: $PACKAGE"
 PKG_BYTES="$(file_size_bytes "$PACKAGE")"
 OUTER_KIND="$(detect_header_kind < "$PACKAGE")"
-PKG_KIND="unknown"
-case "$OUTER_KIND" in
-    full-img) PKG_KIND="full-img" ;;
-    gzip)
-        INNER_KIND="$( (gzip -dc "$PACKAGE" 2>/dev/null || true) | head -c 1024 | detect_header_kind )"
-        case "$INNER_KIND" in
-            tar) PKG_KIND="manifest" ;;
-            full-img) PKG_KIND="full-img-gz" ;;
-        esac
-        ;;
-esac
-[ "$PKG_KIND" != "unknown" ] || die "Unsupported package format (expected .img.gz, .img, or OTA .tar.gz)"
+[ "$OUTER_KIND" = gzip ] && [ "$(gzip -dc "$PACKAGE" 2>/dev/null | detect_header_kind)" = tar ] ||
+    die "Unsupported package format (expected OTA .tar.gz)"
 
 log "Computing package SHA-256 ($PKG_BYTES bytes)..."
 PKG_SHA256="$(sha256_file "$PACKAGE")"
-log "Package kind: $PKG_KIND | SHA-256: $PKG_SHA256"
+log "Package kind: manifest | SHA-256: $PKG_SHA256"
 
 SUPER_INCLUDED=0
 SUPER_MODE=""
 SUPER_DELTA_TSV=""
-SUPER_OFF=0
 SUPER_BYTES=0
-ESP_OFF=0
-ESP_BYTES=0
 REQ_SUPER_SHA=""
 PKG_VERSION=""
 ESP_MODE=""
 
-if [ "$PKG_KIND" = "manifest" ]; then
-    mkdir -p "$WORK_DIR/meta"
-    tar -xzf "$PACKAGE" -C "$WORK_DIR/meta" ota-manifest.kv ota-files.tsv 2>/dev/null || die "Archive is missing ota-manifest.kv or ota-files.tsv"
-    while IFS='=' read -r _k _v; do
-        _v="$(printf '%s' "$_v" | tr -d '\r')"
-        case "$_k" in
-            SCHEMA) [ "$_v" = "1" ] || die "Unsupported OTA manifest schema: $_v" ;;
-            VERSION) PKG_VERSION="$_v" ;;
-            SUPER_INCLUDED) SUPER_INCLUDED="$_v" ;;
-            SUPER_MODE) SUPER_MODE="$_v" ;;
-            SUPER_DELTA_TSV) SUPER_DELTA_TSV="$_v" ;;
-            SUPER_BYTES) SUPER_BYTES="$_v" ;;
-            REQUIRED_SUPER_SHA256) REQ_SUPER_SHA="$_v" ;;
-            ESP_MODE) ESP_MODE="$_v" ;;
-        esac
-    done < "$WORK_DIR/meta/ota-manifest.kv"
-    if [ "$SUPER_MODE" = "delta" ]; then
-        SUPER_INCLUDED=1
-    fi
-    log "Manifest parsed: version=${PKG_VERSION:-unknown} super_included=$SUPER_INCLUDED super_mode=${SUPER_MODE:-auto} esp_mode=${ESP_MODE:-unknown}"
-else
+mkdir -p "$WORK_DIR/meta"
+tar -xzf "$PACKAGE" -C "$WORK_DIR/meta" ota-manifest.kv ota-files.tsv 2>/dev/null || die "Archive is missing ota-manifest.kv or ota-files.tsv"
+while IFS='=' read -r _k _v; do
+    _v="$(printf '%s' "$_v" | tr -d '\r')"
+    case "$_k" in
+        SCHEMA) [ "$_v" = "2" ] || [ "$_v" = "1" ] || die "Unsupported OTA manifest schema: $_v" ;;
+        VERSION) PKG_VERSION="$_v" ;;
+        SUPER_INCLUDED) SUPER_INCLUDED="$_v" ;;
+        SUPER_MODE) SUPER_MODE="$_v" ;;
+        SUPER_DELTA_TSV) SUPER_DELTA_TSV="$_v" ;;
+        SUPER_BYTES) SUPER_BYTES="$_v" ;;
+        REQUIRED_SUPER_SHA256) REQ_SUPER_SHA="$_v" ;;
+        ESP_MODE) ESP_MODE="$_v" ;;
+    esac
+done < "$WORK_DIR/meta/ota-manifest.kv"
+if [ "$SUPER_MODE" = "delta" ]; then
     SUPER_INCLUDED=1
-    if [ "$PKG_KIND" = "full-img-gz" ]; then
-        GPT_TABLE="$( (gzip -dc "$PACKAGE" 2>/dev/null || true) | head -c 17408 | parse_gpt_stream )" || die "Failed to parse GPT from $PACKAGE"
-    else
-        GPT_TABLE="$(parse_gpt_stream < "$PACKAGE")" || die "Failed to parse GPT from $PACKAGE"
-    fi
-    SUPER_OFF="$(printf '%s\n' "$GPT_TABLE" | awk -F '\t' '$1=="super"{print $2; exit}')"
-    SUPER_BYTES="$(printf '%s\n' "$GPT_TABLE" | awk -F '\t' '$1=="super"{print $3; exit}')"
-    ESP_OFF="$(printf '%s\n' "$GPT_TABLE" | awk -F '\t' '$1=="SQ2PROBE"{print $2; exit}')"
-    ESP_BYTES="$(printf '%s\n' "$GPT_TABLE" | awk -F '\t' '$1=="SQ2PROBE"{print $3; exit}')"
-    [ -n "$SUPER_OFF" ] && [ -n "$SUPER_BYTES" ] || die "Full image GPT missing super partition"
-    [ -n "$ESP_OFF" ] && [ -n "$ESP_BYTES" ] || die "Full image GPT missing SQ2PROBE partition"
-    PKG_VERSION="${VERSION_OVERRIDE:-full-image}"
-    log "GPT parsed: super=${SUPER_BYTES}B @${SUPER_OFF} | SQ2PROBE=${ESP_BYTES}B @${ESP_OFF}"
 fi
+if [ "$WIPE_DATA" = 0 ]; then
+    awk '/^SCHEMA=/{s++; if ($0!="SCHEMA=2") bad=1}
+         /^DATA_POLICY=/{p++; if ($0!="DATA_POLICY=stock-hsum-ext4-fbe-v2") bad=1}
+         END {exit (s!=1 || p!=1 || bad)}' "$WORK_DIR/meta/ota-manifest.kv" ||
+        die "incompatible_data_policy: unsupported OTA target"
+fi
+log "Manifest parsed: version=${PKG_VERSION:-unknown} super_included=$SUPER_INCLUDED super_mode=${SUPER_MODE:-auto} esp_mode=${ESP_MODE:-unknown}"
 
 if [ -n "$VERSION_OVERRIDE" ]; then
     PKG_VERSION="$VERSION_OVERRIDE"
@@ -301,6 +224,28 @@ set -eu
 
 CMD="$1"
 shift
+
+# Use the installed initramfs helper, never a binary supplied by the upload.
+check_keep_data() {
+    for _info in /etc/spx-ota-info /proc/[0-9]*/root/etc/spx-ota-info; do
+        [ -r "$_info" ] || continue
+        _root="${_info%/etc/spx-ota-info}"
+        if [ -n "$_root" ]; then
+            _proc="${_root%/root}"
+            [ "$(awk '/^Uid:/{print $2}' "$_proc/status" 2>/dev/null)" = 0 ] || continue
+            [ "$(readlink "$_proc/exe" 2>/dev/null)" = /bin/busybox ] || continue
+        fi
+        [ -x "$_root/bin/spx-ota-tool" ] || continue
+        if [ "$#" = 0 ]; then
+            "$_root/bin/spx-ota-tool" check-source "$_info" /data
+        else
+            "$_root/bin/spx-ota-tool" check-data "$_info" "$1" /data
+        fi
+        return $?
+    done
+    echo "ERR:incompatible_data_policy" >&2
+    return 1
+}
 
 is_preserved_esp() {
     case "$1" in
@@ -402,9 +347,9 @@ write_standard_grub_cfg() {
     else
         cat > "$_wg_dst.spxtmp" <<'GRUBEOF'
 set timeout=5
-set default=spx-single-user
+set default=spx-googlebook
 
-menuentry 'Surface Pro X Linux 6.18 - single user 0' --id spx-single-user {
+menuentry 'Surface Pro X Linux 6.18 - Googlebook OS' --id spx-googlebook {
  chainloader /EFI/SQ2Nat/start.efi
 }
 menuentry 'Surface Pro X Linux 6.18 - rescue (SSH / Wi-Fi / USB)' --id spx-rescue {
@@ -437,27 +382,9 @@ ensure_grub_boots_sq2nat() {
         return 0
     fi
 
-    # Preserve Windows dual-boot menus (bootmgfw.efi); only rewrite legacy non-SQ2Nat chainloader if needed.
-    if grep -qi 'bootmgfw\.efi' "$_eg_cfg" 2>/dev/null; then
-        if ! grep -q '/EFI/SQ2Nat/start\.efi' "$_eg_cfg" 2>/dev/null; then
-            cp "$_eg_cfg" "$_eg_cfg.ota-bak" 2>/dev/null || true
-            awk '{
-                if ($0 ~ /\/EFI\/SQ2/ && $0 !~ /\/EFI\/SQ2Res\//) {
-                    sub(/\/EFI\/SQ2[^\/ \t]*\/[^ \t]+\.efi/, "/EFI/SQ2Nat/start.efi")
-                }
-                print
-            }' "$_eg_cfg" > "$_eg_cfg.spxtmp" && mv -f "$_eg_cfg.spxtmp" "$_eg_cfg"
-            sync 2>/dev/null || true
-            echo "GRUB_ACTION=repaired_dualboot"
-        else
-            echo "GRUB_ACTION=preserved_dualboot"
-        fi
-        return 0
-    fi
-
-    # Single-OS grub.cfg: preserve only if it already defaults to SQ2Nat (spx-single-user or 0).
+    # Preserve grub.cfg only if it already defaults to SQ2Nat (spx-googlebook, spx-single-user, spx-stock-user, or 0).
     if grep -q '/EFI/SQ2Nat/start\.efi' "$_eg_cfg" 2>/dev/null && \
-       tr -d '\r' < "$_eg_cfg" | grep -qE '^[[:space:]]*set[[:space:]]+default=(spx-single-user|"spx-single-user"|'\''spx-single-user'\''|0)[[:space:]]*$'; then
+       tr -d '\r' < "$_eg_cfg" | grep -qE '^[[:space:]]*set[[:space:]]+default=(spx-googlebook|"spx-googlebook"|'\''spx-googlebook'\''|spx-single-user|"spx-single-user"|'\''spx-single-user'\''|spx-stock-user|"spx-stock-user"|'\''spx-stock-user'\''|0)[[:space:]]*$'; then
         echo "GRUB_ACTION=preserved_sq2nat"
         return 0
     fi
@@ -466,6 +393,37 @@ ensure_grub_boots_sq2nat() {
     cp "$_eg_cfg" "$_eg_cfg.ota-bak" 2>/dev/null || true
     write_standard_grub_cfg "$_eg_cfg" "$_eg_src_cfg"
     echo "GRUB_ACTION=replaced_legacy_grub"
+}
+
+move_file_safe() {
+    # Only rename within the same directory; rename() out of an fscrypt dir
+    # preserves the source inode's encryption key on the moved file.
+    if [ "${1%/*}" = "${2%/*}" ]; then
+        mv -f "$1" "$2" && return 0
+    fi
+    rm -f "$2.tmp" 2>/dev/null || true
+    cp "$1" "$2.tmp" || { rm -f "$2.tmp" 2>/dev/null || true; return 1; }
+    sync 2>/dev/null || true
+    mv -f "$2.tmp" "$2" || { rm -f "$2.tmp" 2>/dev/null || true; return 1; }
+    rm -f "$1" 2>/dev/null || true
+    return 0
+}
+
+refresh_unlocked_package_caches() {
+    if [ -d /data/system/package_cache ] && [ ! -L /data/system/package_cache ]; then
+        find /data/system/package_cache -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+    fi
+    for _ru_dc in /data/dalvik-cache /data/misc/apexdata/com.android.art/dalvik-cache; do
+        [ -d "$_ru_dc" ] && [ ! -L "$_ru_dc" ] || continue
+        for _ru_isa in "$_ru_dc"/*; do
+            [ -d "$_ru_isa" ] && [ ! -L "$_ru_isa" ] || continue
+            for _ru_f in "$_ru_isa"/vendor@app@* "$_ru_isa"/vendor@overlay@*; do
+                [ -e "$_ru_f" ] || [ -L "$_ru_f" ] || continue
+                rm -rf "$_ru_f" 2>/dev/null || true
+            done
+        done
+    done
+    sync 2>/dev/null || true
 }
 
 case "$CMD" in
@@ -492,6 +450,7 @@ case "$CMD" in
                 fi
             done
         fi
+        if check_keep_data 2>/dev/null; then echo DATA_COMPATIBLE=1; else echo DATA_COMPATIBLE=0; fi
         _krel="$(uname -r 2>/dev/null || true)"
         printf 'SUPER_BYTES=%s\n' "$_super_sz"
         printf 'ESP_BYTES=%s\n' "$_esp_sz"
@@ -504,10 +463,10 @@ case "$CMD" in
     check-staged-pkg)
         _exp_sha="$1"
         _exp_sz="$2"
-        if [ -f /data/ota/pending.pkg ]; then
-            _cur_sz="$(stat -c '%s' /data/ota/pending.pkg 2>/dev/null || echo 0)"
+        if [ -f /data/spx-ota/pending.pkg ]; then
+            _cur_sz="$(stat -c '%s' /data/spx-ota/pending.pkg 2>/dev/null || echo 0)"
             if [ "$_cur_sz" = "$_exp_sz" ]; then
-                _got="$(sha256_dev /data/ota/pending.pkg)"
+                _got="$(sha256_dev /data/spx-ota/pending.pkg)"
                 if [ "$_got" = "$_exp_sha" ]; then
                     echo "HIT=$_got"
                     exit 0
@@ -519,13 +478,13 @@ case "$CMD" in
 
     stage-pkg)
         _exp_sha="$1"
-        mkdir -p /data/ota
-        chmod 700 /data/ota
+        mkdir -p /data/spx-ota
+        chmod 700 /data/spx-ota
         [ -f /data/local/tmp/spx-ota-upload.pkg ] || { echo "ERR:upload_missing" >&2; exit 1; }
-        mv -f /data/local/tmp/spx-ota-upload.pkg /data/ota/pending.pkg
-        chmod 600 /data/ota/pending.pkg
-        _got="$(sha256_dev /data/ota/pending.pkg)"
-        [ "$_got" = "$_exp_sha" ] || { rm -f /data/ota/pending.pkg; echo "ERR:pkg_sha_mismatch:$_got" >&2; exit 1; }
+        move_file_safe /data/local/tmp/spx-ota-upload.pkg /data/spx-ota/pending.pkg || { echo "ERR:stage_move_failed" >&2; exit 1; }
+        chmod 600 /data/spx-ota/pending.pkg
+        _got="$(sha256_dev /data/spx-ota/pending.pkg)"
+        [ "$_got" = "$_exp_sha" ] || { rm -f /data/spx-ota/pending.pkg; echo "ERR:pkg_sha_mismatch:$_got" >&2; exit 1; }
         echo "OK_STAGED=$_got"
         ;;
 
@@ -534,11 +493,16 @@ case "$CMD" in
         _apply_super="$2"
         _wipe_data="$3"
         _version="$4"
-        _stage="/data/ota/adb-stage"
+        _stage="/data/spx-ota/adb-stage"
         rm -rf "$_stage"
         mkdir -p "$_stage/meta" "$_stage/esp"
-        tar -xzf /data/ota/pending.pkg -C "$_stage/meta" ota-manifest.kv ota-files.tsv
-        tar -xzf /data/ota/pending.pkg -C "$_stage/esp" payload/esp
+        tar -xzf /data/spx-ota/pending.pkg -C "$_stage/meta" ota-manifest.kv ota-files.tsv
+        case "$_wipe_data" in
+            0) check_keep_data "$_stage/meta/ota-manifest.kv" || exit 1 ;;
+            1) ;;
+            *) exit 1 ;;
+        esac
+        tar -xzf /data/spx-ota/pending.pkg -C "$_stage/esp" payload/esp
 
         while IFS='	' read -r _act _dst _blob _sha _sz; do
             [ -n "$_act" ] || continue
@@ -564,7 +528,7 @@ case "$CMD" in
                 echo "ERR:new_initramfs_missing_super_delta" >&2
                 exit 1
             fi
-            tar -xzf /data/ota/pending.pkg -C "$_stage/meta" "$_m_delta_tsv" || { rm -rf "$_stage"; echo "ERR:delta_tsv_extract_failed" >&2; exit 1; }
+            tar -xzf /data/spx-ota/pending.pkg -C "$_stage/meta" "$_m_delta_tsv" || { rm -rf "$_stage"; echo "ERR:delta_tsv_extract_failed" >&2; exit 1; }
             _delta_tool=""
             mkdir -p "$_stage/tool"
             if ( cd "$_stage/tool" && gzip -dc "$_stage/esp/$_initrd_blob" 2>/dev/null | cpio -id bin/spx-ota-tool 2>/dev/null ) && [ -x "$_stage/tool/bin/spx-ota-tool" ]; then
@@ -613,11 +577,14 @@ case "$CMD" in
         done < "$_stage/meta/ota-files.tsv"
 
         ensure_grub_boots_sq2nat "$_esp" "$_stage/esp/payload/esp/EFI/BOOT/grub.cfg"
+        if [ "$_wipe_data" = "0" ]; then
+            refresh_unlocked_package_caches
+        fi
 
         if [ "$_apply_super" = "1" ] || [ "$_wipe_data" = "1" ]; then
             _ptmp="$_esp/SPX-OTA-PENDING.tmp"
             {
-                printf 'PACKAGE_REL=ota/pending.pkg\n'
+                printf 'PACKAGE_REL=spx-ota/pending.pkg\n'
                 printf 'PACKAGE_SHA256=%s\n' "$_exp_sha"
                 printf 'PACKAGE_KIND=manifest\n'
                 printf 'APPLY_SUPER=%s\n' "$_apply_super"
@@ -629,7 +596,7 @@ case "$CMD" in
             sync 2>/dev/null || true
             echo "OK_OFFLINE_STAGED"
         else
-            rm -f /data/ota/pending.pkg 2>/dev/null || true
+            rm -f /data/spx-ota/pending.pkg /data/ota/pending.pkg 2>/dev/null || true
             _rtmp="$_esp/SPX-OTA-RESULT.txt.tmp"
             {
                 printf 'STATUS=APPLIED_PENDING_REBOOT\n'
@@ -644,87 +611,6 @@ case "$CMD" in
             sync 2>/dev/null || true
             echo "OK_ONLINE_APPLIED"
         fi
-        ;;
-
-    extract-esp-on-device)
-        _kind="$1"
-        _esp_off="$2"
-        _esp_len="$3"
-        _esp_start="$(awk -v o="$_esp_off" 'BEGIN { printf "%.0f", o + 1 }')"
-        rm -f /data/ota/esp-src.fat 2>/dev/null || true
-        if [ "$_kind" = "full-img-gz" ]; then
-            gzip -dc /data/ota/pending.pkg | tail -c +"$_esp_start" | head -c "$_esp_len" > /data/ota/esp-src.fat
-        else
-            tail -c +"$_esp_start" /data/ota/pending.pkg | head -c "$_esp_len" > /data/ota/esp-src.fat
-        fi
-        _got_sz="$(stat -c '%s' /data/ota/esp-src.fat 2>/dev/null || echo 0)"
-        [ "$_got_sz" = "$_esp_len" ] || { rm -f /data/ota/esp-src.fat; echo "ERR:esp_extract_size:$_got_sz" >&2; exit 1; }
-        echo "OK_ESP_EXTRACTED=$(sha256_dev /data/ota/esp-src.fat)"
-        ;;
-
-    apply-full-esp-and-pending)
-        _exp_sha="$1"
-        _kind="$2"
-        _wipe_data="$3"
-        _version="$4"
-        _esp_src_fat="$5"
-        _need_zero_tail="${6:-0}"
-        [ -f "$_esp_src_fat" ] || { echo "ERR:missing_esp_src_fat" >&2; exit 1; }
-
-        _src_mp="/data/local/tmp/spx-adb-esp-src"
-        mkdir -p "$_src_mp"
-        umount "$_src_mp" 2>/dev/null || true
-        _loop="$(losetup -f)"
-        losetup -r "$_loop" "$_esp_src_fat"
-        mount -t vfat -o ro "$_loop" "$_src_mp"
-
-        _esp="$(mount_esp)"
-        trap 'umount_esp; umount "$_src_mp" 2>/dev/null || true; losetup -d "$_loop" 2>/dev/null || true; rmdir "$_src_mp" 2>/dev/null || true; rm -f /data/ota/esp-src.fat /data/local/tmp/spx-esp-src.fat 2>/dev/null || true' EXIT
-
-        [ -f "$_src_mp/SPX-IMAGE.txt" ] || { echo "ERR:new_esp_missing_marker" >&2; exit 1; }
-        grep -qx 'SPX_IMAGE_FORMAT=1' "$_src_mp/SPX-IMAGE.txt" || { echo "ERR:new_esp_invalid_marker" >&2; exit 1; }
-        [ -f "$_src_mp/EFI/SQ2Nat/Boot" ] || { echo "ERR:new_esp_missing_boot_shim" >&2; exit 1; }
-        [ -f "$_src_mp/EFI/SQ2Nat/Image" ] || { echo "ERR:new_esp_missing_kernel" >&2; exit 1; }
-        verify_initramfs_has_ota "$_src_mp/EFI/SQ2Nat/initramfs.cpio.gz" || exit 1
-        if [ "$_need_zero_tail" = "1" ]; then
-            if ! gzip -dc "$_src_mp/EFI/SQ2Nat/initramfs.cpio.gz" 2>/dev/null | tr '\0' '\n' | grep -Fq 'extract-stream-zero-tail'; then
-                echo "ERR:new_initramfs_missing_zero_tail_support" >&2
-                exit 1
-            fi
-        fi
-
-        backup_sq2nat_if_space "$_esp"
-
-        ( cd "$_src_mp" && find . -type f | sed 's|^\./||' | sort ) > /data/local/tmp/spx-esp-files.txt
-        while IFS= read -r _rel; do
-            [ -n "$_rel" ] || continue
-            copy_esp_atomic "$_src_mp/$_rel" "$_esp" "$_rel" ""
-        done < /data/local/tmp/spx-esp-files.txt
-        rm -f /data/local/tmp/spx-esp-files.txt
-
-        # Verify critical boot binaries on target ESP before arming pending OTA.
-        _k_src="$(sha256_dev "$_src_mp/EFI/SQ2Nat/Image")"
-        _k_dst="$(sha256_dev "$_esp/EFI/SQ2Nat/Image")"
-        [ "$_k_src" = "$_k_dst" ] || { echo "ERR:kernel_verify_failed" >&2; exit 1; }
-        _i_src="$(sha256_dev "$_src_mp/EFI/SQ2Nat/initramfs.cpio.gz")"
-        _i_dst="$(sha256_dev "$_esp/EFI/SQ2Nat/initramfs.cpio.gz")"
-        [ "$_i_src" = "$_i_dst" ] || { echo "ERR:initramfs_verify_failed" >&2; exit 1; }
-
-        ensure_grub_boots_sq2nat "$_esp" "$_src_mp/EFI/BOOT/grub.cfg"
-
-        _ptmp="$_esp/SPX-OTA-PENDING.tmp"
-        {
-            printf 'PACKAGE_REL=ota/pending.pkg\n'
-            printf 'PACKAGE_SHA256=%s\n' "$_exp_sha"
-            printf 'PACKAGE_KIND=%s\n' "$_kind"
-            printf 'APPLY_SUPER=1\n'
-            printf 'WIPE_DATA=%s\n' "$_wipe_data"
-            printf 'VERSION=%s\n' "$_version"
-        } > "$_ptmp"
-        sync 2>/dev/null || true
-        mv -f "$_ptmp" "$_esp/SPX-OTA-PENDING"
-        sync 2>/dev/null || true
-        echo "OK_OFFLINE_STAGED"
         ;;
 
     reboot)
@@ -755,48 +641,36 @@ DEV_KERNEL="$(printf '%s\n' "$PROBE_OUT" | awk -F= '$1=="KERNEL"{print $2; exit}
 
 log "Device: kernel=$DEV_KERNEL super=${DEV_SUPER_BYTES}B esp=${DEV_ESP_BYTES}B data_free=${DEV_DATA_FREE}B has_ota_info=$DEV_HAS_OTA_INFO"
 
-NEED_ZERO_TAIL=0
 if [ "$SUPER_INCLUDED" = "1" ] && [ "$(awk -v s="$SUPER_BYTES" 'BEGIN { print (s > 0) ? 1 : 0 }')" = "1" ]; then
     SUPER_FITS="$(awk -v d="$DEV_SUPER_BYTES" -v s="$SUPER_BYTES" 'BEGIN { print (d >= s) ? 1 : 0 }')"
     if [ "$SUPER_FITS" != "1" ]; then
-        if [ "$PKG_KIND" = "full-img" ] || [ "$PKG_KIND" = "full-img-gz" ]; then
-            TAIL_START="$(awk -v o="$SUPER_OFF" -v d="$DEV_SUPER_BYTES" 'BEGIN { printf "%.0f", o + d + 1 }')"
-            TAIL_LEN="$(awk -v s="$SUPER_BYTES" -v d="$DEV_SUPER_BYTES" 'BEGIN { printf "%.0f", s - d }')"
-            log "Device super ($DEV_SUPER_BYTES B) < GPT super ($SUPER_BYTES B); verifying trailing $TAIL_LEN B are zero..."
-            if [ "$PKG_KIND" = "full-img-gz" ]; then
-                NZ_CNT="$( (gzip -dc "$PACKAGE" 2>/dev/null || true) | tail -c +"$TAIL_START" | head -c "$TAIL_LEN" | LC_ALL=C tr -d '\0' | head -c 1 | wc -c | tr -d ' ' )"
-            else
-                NZ_CNT="$( tail -c +"$TAIL_START" "$PACKAGE" | head -c "$TAIL_LEN" | LC_ALL=C tr -d '\0' | head -c 1 | wc -c | tr -d ' ' )"
-            fi
-            [ "$NZ_CNT" = "0" ] || die "Device super partition ($DEV_SUPER_BYTES B) is smaller than package super ($SUPER_BYTES B) and trailing region contains non-zero data"
-            NEED_ZERO_TAIL=1
-            log "Verified trailing $TAIL_LEN B of package super are all zero; safe zero-tail truncation enabled."
-        else
-            die "Device super partition ($DEV_SUPER_BYTES B) is smaller than package super ($SUPER_BYTES B)"
-        fi
+        die "Device super partition ($DEV_SUPER_BYTES B) is smaller than package super ($SUPER_BYTES B)"
     fi
 fi
 
-if [ "$PKG_KIND" = "manifest" ] && [ "$SUPER_INCLUDED" = "0" ] && [ "$FORCE_LEGACY_DELTA" != "1" ]; then
+if [ "$SUPER_INCLUDED" = "0" ] && [ "$FORCE_LEGACY_DELTA" != "1" ]; then
     if [ "$DEV_HAS_OTA_INFO" != "1" ]; then
-        die "Device appears to be on a legacy build (e.g. v0.7.0 without OTA info / 5-partition super). First upgrade from v0.7.0 MUST use a full image (.img.gz/.img) or --mode full OTA archive."
+        die "Device appears to be on a legacy build (e.g. v0.7.0 without OTA info / 5-partition super). Keep-data upgrades require a verified stock FBE v2 installation. An ESP-only archive cannot migrate legacy data."
     fi
     if [ -n "$REQ_SUPER_SHA" ] && [ -n "$DEV_SUPER_SHA" ] && [ "$REQ_SUPER_SHA" != "$DEV_SUPER_SHA" ]; then
-        die "Delta package requires super SHA-256 $REQ_SUPER_SHA, but device has $DEV_SUPER_SHA. Use a full image package instead."
+        die "Delta package requires super SHA-256 $REQ_SUPER_SHA, but device has $DEV_SUPER_SHA. Use a compatible full OTA archive instead."
     fi
 fi
 
+if [ "$WIPE_DATA" = 0 ]; then
+    printf '%s\n' "$PROBE_OUT" | grep -qx 'DATA_COMPATIBLE=1' || die "incompatible_data_policy: cannot verify installed FBE v2 data"
+fi
 if [ "$SUPER_MODE" = "delta" ]; then
     NEED_BYTES=$(( PKG_BYTES * 2 + SUPER_BYTES + 268435456 ))
 else
-    NEED_BYTES=$(( PKG_BYTES + ESP_BYTES + 268435456 ))
+    NEED_BYTES=$(( PKG_BYTES + 268435456 ))
 fi
 [ "$DEV_DATA_FREE" -ge "$NEED_BYTES" ] || die "Insufficient free space on /data (need $NEED_BYTES bytes, available $DEV_DATA_FREE bytes)"
 
 # ---- 5. Confirmation ----
 
 log "Upgrade plan:"
-log "  Package     : $PACKAGE ($PKG_KIND)"
+log "  Package     : $PACKAGE (manifest)"
 log "  Version     : ${PKG_VERSION:-unknown}"
 log "  Super update: $([ "$SUPER_INCLUDED" = "1" ] && echo "YES (offline in initramfs)" || echo "NO (unchanged)")"
 log "  User data   : $([ "$WIPE_DATA" = "1" ] && echo "WIPE ALL DATA (CLEAN INSTALL)" || echo "KEEP USER DATA & TOUCH CALIBRATION")"
@@ -824,42 +698,20 @@ fi
 
 STAGED_HIT="$(run_root "sh /data/local/tmp/spx-adb-helper.sh check-staged-pkg $PKG_SHA256 $PKG_BYTES" 2>/dev/null | tr -d '\r' || true)"
 if [ "$STAGED_HIT" = "HIT=$PKG_SHA256" ]; then
-    log "Reusing already-staged verified package on device (/data/ota/pending.pkg)."
+    log "Reusing already-staged verified package on device (/data/spx-ota/pending.pkg)."
 else
     log "Pushing package to device (/data/local/tmp/spx-ota-upload.pkg)..."
     adb_cmd push "$PACKAGE" /data/local/tmp/spx-ota-upload.pkg
     log "Verifying package SHA-256 on device..."
-    STAGE_OUT="$(run_root "sh /data/local/tmp/spx-adb-helper.sh stage-pkg $PKG_SHA256" | tr -d '\r')" || die "Failed to verify staged package on device"
+    STAGE_OUT="$(run_root "sh /data/local/tmp/spx-adb-helper.sh stage-pkg $PKG_SHA256")" || die "Failed to verify staged package on device"
     log "$STAGE_OUT"
 fi
 
 # ---- 7. Apply ESP Bootstrap & Arm Offline OTA ----
 
-if [ "$PKG_KIND" = "manifest" ]; then
-    log "Applying manifest ESP update and scheduling offline stage if needed..."
-    APPLY_OUT="$(run_root "sh /data/local/tmp/spx-adb-helper.sh apply-manifest $PKG_SHA256 $SUPER_INCLUDED $WIPE_DATA $PKG_VERSION" | tr -d '\r')" || die "Failed to apply manifest update"
-    log "$APPLY_OUT"
-else
-    log "Extracting SQ2PROBE ESP image on device (verifying against host)..."
-    ESP_SRC_PATH="/data/ota/esp-src.fat"
-    if ! DEV_EXT="$(run_root "sh /data/local/tmp/spx-adb-helper.sh extract-esp-on-device $PKG_KIND $ESP_OFF $ESP_BYTES" 2>&1 | tr -d '\r')"; then
-        log "Device-side stream extract unavailable ($DEV_EXT); falling back to host extraction..."
-        HOST_ESP="$WORK_DIR/esp-src.fat"
-        if [ "$PKG_KIND" = "full-img-gz" ]; then
-            gzip -dc "$PACKAGE" | tail -c +"$(( ESP_OFF + 1 ))" | head -c "$ESP_BYTES" > "$HOST_ESP"
-        else
-            tail -c +"$(( ESP_OFF + 1 ))" "$PACKAGE" | head -c "$ESP_BYTES" > "$HOST_ESP"
-        fi
-        adb_cmd push "$HOST_ESP" /data/local/tmp/spx-esp-src.fat
-        ESP_SRC_PATH="/data/local/tmp/spx-esp-src.fat"
-    else
-        log "$DEV_EXT"
-    fi
-
-    log "Updating SQ2PROBE boot payload & arming offline super installation..."
-    APPLY_OUT="$(run_root "sh /data/local/tmp/spx-adb-helper.sh apply-full-esp-and-pending $PKG_SHA256 $PKG_KIND $WIPE_DATA $PKG_VERSION $ESP_SRC_PATH $NEED_ZERO_TAIL" | tr -d '\r')" || die "Failed to bootstrap ESP & arm offline OTA"
-    log "$APPLY_OUT"
-fi
+log "Applying manifest ESP update and scheduling offline stage if needed..."
+APPLY_OUT="$(run_root "sh /data/local/tmp/spx-adb-helper.sh apply-manifest $PKG_SHA256 $SUPER_INCLUDED $WIPE_DATA $PKG_VERSION")" || die "Failed to apply manifest update"
+log "$APPLY_OUT"
 
 # ---- 8. Reboot ----
 

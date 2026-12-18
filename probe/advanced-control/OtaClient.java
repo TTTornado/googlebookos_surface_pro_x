@@ -173,6 +173,9 @@ final class OtaClient {
                 600000L,
                 listener);
         PackageInfo info = parsePackageInfo(payload);
+        if (!"manifest".equals(info.packageKind)) {
+            throw new IOException("unsupported_package_format");
+        }
         info.displayName = displayName;
         return info;
     }
